@@ -1,0 +1,1326 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lagoon — Simple Quest Dashboard</title>
+<meta name="description" content="Dashboard quest yang simpel: satu kubus stats, satu daftar quest, satu tujuan." />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap');
+
+  :root{
+    --ink:#1F342D; --muted:#52706B; --dim:#7D9690;
+    --pine:#2F4A42; --teal:#2E9E9B; --teal2:#1F7F80;
+    --blue:#4C8FD6; --cream:#FBF8F1;
+    --line:rgba(255,255,255,.9);
+    --glass:linear-gradient(150deg, rgba(255,255,255,.80), rgba(230,247,253,.54));
+    --shadow:0 18px 44px rgba(38,96,128,.14);
+    --shadow-sm:0 10px 24px rgba(38,96,128,.10);
+    --r:22px;
+  }
+
+  *{ box-sizing:border-box; }
+  html{ scroll-behavior:smooth; }
+  body{
+    margin:0; min-height:100vh; color:var(--ink);
+    font-family:'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased;
+    background:
+      radial-gradient(820px 480px at 86% -8%, rgba(255,246,205,.80), transparent 62%),
+      radial-gradient(680px 520px at -8% 18%, rgba(186,222,140,.42), transparent 62%),
+      linear-gradient(180deg,#ECF8FF 0%, #D4EDFA 42%, #B4DDF3 74%, #9FD2EE 100%);
+    background-attachment:fixed;
+  }
+  body::before{
+    content:""; position:fixed; inset:-10%; z-index:-1; pointer-events:none; opacity:.35;
+    background:
+      radial-gradient(circle at 18% 78%, rgba(255,255,255,.6) 0 2px, transparent 3px),
+      radial-gradient(circle at 72% 64%, rgba(255,255,255,.5) 0 3px, transparent 4px),
+      repeating-linear-gradient(115deg, rgba(255,255,255,.4) 0 2px, transparent 2px 30px);
+    background-size:380px 380px, 440px 440px, auto;
+    filter:blur(1.5px);
+  }
+
+  a{ color:inherit; text-decoration:none; }
+  button,input,select{ font-family:inherit; font-size:inherit; color:inherit; }
+  button{ cursor:pointer; }
+  ::selection{ background:var(--teal); color:#fff; }
+  :focus-visible{ outline:2px solid var(--teal); outline-offset:2px; }
+
+  .glass{
+    background:var(--glass);
+    border:1px solid var(--line);
+    border-radius:var(--r);
+    box-shadow:var(--shadow), inset 0 1px 0 rgba(255,255,255,.95);
+    backdrop-filter:blur(18px) saturate(1.5);
+    -webkit-backdrop-filter:blur(18px) saturate(1.5);
+  }
+
+  /* ============ shell ============ */
+  .app{ width:100%; margin:0; padding:20px clamp(16px, 2.2vw, 40px) 72px; }
+
+  .bar{
+    position:sticky; top:12px; z-index:40;
+    display:flex; align-items:center; gap:14px;
+    padding:10px 12px 10px 14px; margin-bottom:24px;
+    border-radius:18px;
+    background:rgba(255,255,255,.66);
+    border:1px solid var(--line);
+    box-shadow:var(--shadow-sm), inset 0 1px 0 rgba(255,255,255,.95);
+    backdrop-filter:blur(18px) saturate(1.6);
+    -webkit-backdrop-filter:blur(18px) saturate(1.6);
+  }
+  .brand{ display:flex; align-items:center; gap:9px; font-weight:800; font-size:14px; letter-spacing:-.01em; color:var(--pine); white-space:nowrap; }
+  .brand .mark{
+    width:32px; height:32px; border-radius:11px; display:grid; place-items:center;
+    color:#fff; font-size:17px;
+    background:linear-gradient(150deg,#8FE0D6,#2E9E9B 60%,#4C8FD6);
+    box-shadow:0 6px 14px rgba(46,158,155,.3), inset 0 1px 0 rgba(255,255,255,.6);
+  }
+  .tabs{ display:flex; gap:2px; padding:3px; border-radius:999px; background:rgba(255,255,255,.42); border:1px solid rgba(255,255,255,.7); }
+  .tabs a{
+    padding:7px 15px; border-radius:999px; font-size:12.5px; font-weight:800; color:var(--muted);
+    transition:background .15s, color .15s, box-shadow .15s;
+  }
+  .tabs a:hover{ color:var(--pine); background:rgba(255,255,255,.5); }
+  .tabs a.active{ color:var(--pine); background:rgba(255,255,255,.95); box-shadow:0 4px 12px rgba(38,96,128,.10); }
+  .bar-end{ margin-left:auto; display:flex; align-items:center; gap:10px; }
+  .lvl{ font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); background:rgba(255,255,255,.5); border:1px solid rgba(255,255,255,.8); border-radius:999px; padding:7px 12px; white-space:nowrap; }
+  .lvl b{ color:var(--pine); font-size:13px; letter-spacing:0; }
+
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    min-height:40px; padding:9px 16px; border-radius:12px; border:1px solid transparent;
+    font-weight:800; font-size:13px; white-space:nowrap;
+    color:#fff;
+    background:linear-gradient(150deg,#43C2B4,#2E9E9B 55%,#2A87A8);
+    border-color:rgba(255,255,255,.5);
+    box-shadow:0 10px 20px rgba(46,158,155,.28), inset 0 1px 0 rgba(255,255,255,.5);
+    transition:transform .14s, box-shadow .14s;
+  }
+  .btn:hover{ transform:translateY(-1px); box-shadow:0 14px 26px rgba(46,158,155,.36), inset 0 1px 0 rgba(255,255,255,.55); }
+  .btn:active{ transform:none; }
+
+  /* ============ headings ============ */
+  .page-head{ display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:2px 4px 20px; flex-wrap:wrap; }
+  .kicker{ font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:var(--teal2); }
+  h1{ font-family:'Fraunces',Georgia,serif; font-weight:600; font-size:clamp(32px,4.4vw,46px); line-height:1.05; letter-spacing:-.02em; margin:7px 0 4px; color:var(--pine); }
+  .page-head p{ margin:0; color:var(--muted); font-size:14px; }
+
+  /* ============ views ============ */
+  .view{ display:none; }
+  .view.active{ display:block; animation:fade .22s ease; }
+  @keyframes fade{ from{ opacity:0; transform:translateY(5px); } to{ opacity:1; transform:none; } }
+
+  /* ============ home ============ */
+  .home-grid{ display:grid; grid-template-columns:minmax(0,1fr) clamp(340px, 32vw, 480px); gap:20px; align-items:start; }
+
+  .panel{ padding:24px; }
+  .panel-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+  .panel-head h2{ margin:0; font-size:15px; font-weight:800; color:var(--pine); letter-spacing:-.01em; }
+  .count{ font-size:11.5px; font-weight:800; color:var(--muted); background:rgba(255,255,255,.55); border:1px solid rgba(255,255,255,.8); border-radius:999px; padding:4px 10px; }
+
+  .progress{ height:6px; border-radius:999px; background:rgba(47,74,66,.10); overflow:hidden; margin-bottom:14px; }
+  .progress > span{ display:block; height:100%; width:0; border-radius:999px; background:linear-gradient(90deg,var(--teal),var(--blue)); transition:width .3s ease; }
+
+  .home-kpis{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:14px; }
+  .kpi{
+    display:flex; align-items:baseline; justify-content:space-between; gap:6px;
+    padding:9px 12px; border-radius:12px;
+    background:rgba(255,255,255,.42); border:1px solid rgba(255,255,255,.8);
+  }
+  .kpi span{ font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  .kpi b{ font-family:'Fraunces',Georgia,serif; font-size:19px; font-weight:600; color:var(--pine); line-height:1; }
+  .kpi.xp b{ color:var(--teal2); }
+
+  .quest-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .quest{
+    position:relative; display:flex; align-items:center; gap:12px;
+    padding:12px 15px 12px 16px; border-radius:14px;
+    background:rgba(255,255,255,.55); border:1px solid rgba(255,255,255,.82);
+    transition:transform .14s, box-shadow .14s, border-color .14s, opacity .14s;
+  }
+  .quest::before{ content:""; position:absolute; left:0; top:50%; transform:translateY(-50%); width:3px; height:34px; border-radius:0 4px 4px 0; background:var(--qc,#2E9E9B); opacity:.8; }
+  .quest:hover{ transform:translateY(-1px); border-color:rgba(46,158,155,.3); box-shadow:0 10px 22px rgba(38,96,128,.10); }
+  .quest.done{ opacity:.66; }
+  .quest.done .q-title{ text-decoration:line-through; }
+  .check{
+    width:26px; height:26px; flex:none; border-radius:8px;
+    border:1.5px solid rgba(47,74,66,.2); background:rgba(255,255,255,.65);
+    display:grid; place-items:center; font-size:12px; font-weight:800; color:var(--teal2);
+    transition:background .14s, border-color .14s, color .14s;
+  }
+  .quest.done .check{ background:linear-gradient(135deg,var(--teal),var(--blue)); border-color:transparent; color:#fff; }
+  .q-body{ flex:1; min-width:0; }
+  .q-title{ font-size:14.5px; font-weight:700; color:var(--pine); line-height:1.3; }
+  .q-meta{ display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; font-size:10px; font-weight:800; letter-spacing:.03em; color:var(--muted); }
+  .q-tag{
+    display:inline-flex; align-items:center; gap:5px;
+    padding:3px 8px; border-radius:999px;
+    background:rgba(255,255,255,.6); border:1px solid rgba(255,255,255,.85);
+    text-transform:uppercase;
+  }
+  .q-tag i{ width:6px; height:6px; border-radius:50%; background:var(--qc); }
+  .q-type{ color:var(--qc); background:color-mix(in srgb, var(--qc) 10%, rgba(255,255,255,.7)); }
+  .q-xp{ color:var(--teal2); }
+  .q-status{ margin-left:auto; color:var(--muted); }
+  .q-status.done{ color:var(--teal2); }
+
+  .add-row{ width:100%; margin-top:12px; padding:10px; border-radius:12px; border:1px dashed rgba(47,74,66,.22); background:transparent; color:var(--muted); font-weight:800; font-size:12.5px; transition:background .14s, color .14s, border-color .14s; }
+  .add-row:hover{ background:rgba(255,255,255,.5); color:var(--pine); border-color:rgba(46,158,155,.4); }
+
+  .empty{ border:1.5px dashed rgba(47,74,66,.2); border-radius:14px; padding:24px 16px; text-align:center; color:var(--muted); font-size:13px; background:rgba(255,255,255,.28); }
+
+  /* ============ cube ============ */
+  .cube-panel{ display:flex; flex-direction:column; gap:14px; background:linear-gradient(165deg, rgba(255,255,255,.82), rgba(214,240,251,.56)); }
+
+  .cube-stage{
+    position:relative; height:210px; border-radius:16px; overflow:hidden;
+    background:
+      radial-gradient(60% 55% at 50% 36%, rgba(255,255,255,.9), transparent 72%),
+      linear-gradient(180deg,#E2F5FF 0%,#C8E9F9 58%,#A9D9F1 100%);
+    border:1px solid rgba(255,255,255,.85);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.9);
+    display:grid; place-items:center;
+  }
+  .cube-stage::after{
+    content:""; position:absolute; left:8%; right:8%; bottom:26px; height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.8),transparent);
+  }
+
+  .cube-btn{
+    position:relative; z-index:2; width:180px; height:190px; border:0; background:transparent; padding:0;
+    display:grid; place-items:center; perspective:620px; cursor:grab; appearance:none;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  .cube-btn.dragging{ cursor:grabbing; }
+  .cube{
+    --s:96px;
+    position:relative; width:var(--s); height:var(--s);
+    transform-style:preserve-3d;
+    transform:rotateX(-22deg) rotateY(-32deg);
+    will-change:transform;
+    transition:filter .2s;
+  }
+  .cube-btn:hover .cube{ filter:drop-shadow(0 14px 22px rgba(46,158,155,.22)); }
+  .face{
+    position:absolute; width:var(--s); height:var(--s); border-radius:11px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
+    background:linear-gradient(160deg, rgba(255,255,255,.86), rgba(180,228,245,.45));
+    border:1px solid rgba(255,255,255,.95);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 6px 16px rgba(47,86,110,.08);
+    text-align:center; color:var(--pine);
+    backface-visibility:visible;
+  }
+  .face b{ font-family:'Fraunces',Georgia,serif; font-size:27px; line-height:1; font-weight:600; }
+  .face span{ font-size:7px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .face i{ font-style:normal; font-size:12px; line-height:1; margin-bottom:1px; }
+  .f-front { transform:translateZ(calc(var(--s) / 2)); }
+  .f-back  { transform:rotateY(180deg) translateZ(calc(var(--s) / 2)); background:linear-gradient(160deg, rgba(255,255,255,.84), rgba(207,231,168,.42)); }
+  .f-right { transform:rotateY(90deg) translateZ(calc(var(--s) / 2)); background:linear-gradient(160deg, rgba(255,255,255,.84), rgba(219,196,176,.36)); }
+  .f-left  { transform:rotateY(-90deg) translateZ(calc(var(--s) / 2)); background:linear-gradient(160deg, rgba(255,255,255,.84), rgba(196,178,230,.34)); }
+  .f-top   { transform:rotateX(90deg) translateZ(calc(var(--s) / 2)); background:linear-gradient(160deg, rgba(255,255,255,.92), rgba(255,244,196,.5)); }
+  .f-bottom{ transform:rotateX(-90deg) translateZ(calc(var(--s) / 2)); background:linear-gradient(160deg, rgba(255,255,255,.8), rgba(120,206,196,.32)); }
+  .cube-shadow{
+    position:absolute; bottom:6px; left:50%; transform:translateX(-50%);
+    width:92px; height:16px; border-radius:50%;
+    background:radial-gradient(ellipse at center, rgba(38,84,110,.24), rgba(38,84,110,0) 70%);
+    filter:blur(2px); pointer-events:none;
+  }
+  .cube-hint{ margin-top:-4px; text-align:center; font-size:10.5px; font-weight:700; color:var(--dim); letter-spacing:.02em; }
+
+  .cube-info .ci-top{ display:flex; align-items:center; justify-content:space-between; font-size:12px; font-weight:700; color:var(--muted); }
+  .cube-info .ci-top b{ font-family:'Fraunces',Georgia,serif; font-size:17px; color:var(--pine); }
+  .cube-info .ci-top .rank{ font-size:10.5px; font-weight:800; color:var(--teal2); text-transform:uppercase; letter-spacing:.05em; }
+  .xp{ height:6px; border-radius:999px; background:rgba(47,74,66,.10); overflow:hidden; margin-top:8px; }
+  .xp > span{ display:block; height:100%; width:0; border-radius:999px; background:linear-gradient(90deg,var(--teal),var(--blue)); transition:width .3s ease; }
+  .xp-label{ margin-top:5px; font-size:11px; font-weight:600; color:var(--dim); }
+
+  .stat-mini{ display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; padding-top:12px; border-top:1px solid rgba(47,74,66,.08); }
+  .sm{ display:flex; align-items:center; gap:6px; font-size:10px; font-weight:700; letter-spacing:.02em; color:var(--muted); text-transform:uppercase; }
+  .sm i{ width:6px; height:6px; border-radius:50%; flex:none; background:var(--c); }
+  .sm b{ margin-left:auto; font-size:12px; color:var(--pine); }
+
+  /* ============ quests page ============ */
+  .toolbar{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .seg{ display:inline-flex; gap:2px; padding:3px; border-radius:999px; background:rgba(255,255,255,.48); border:1px solid rgba(255,255,255,.8); }
+  .seg button{ border:0; background:transparent; padding:6px 13px; border-radius:999px; font-size:12px; font-weight:800; color:var(--muted); }
+  .seg button.active{ color:#fff; background:linear-gradient(135deg,var(--teal),var(--blue)); box-shadow:0 5px 12px rgba(46,158,155,.22); }
+
+  /* ============ recap ============ */
+  .recap-grid{ display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:16px; margin-bottom:16px; }
+  .recap{ padding:20px; }
+  .recap-head{ display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+  .recap-head h2{ margin:3px 0 0; font-size:15px; font-weight:800; color:var(--pine); letter-spacing:-.01em; }
+  .recap-range{ font-size:10.5px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); background:rgba(255,255,255,.55); border:1px solid rgba(255,255,255,.85); border-radius:999px; padding:5px 10px; white-space:nowrap; }
+  .recap-hero{ display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin-top:16px; flex-wrap:wrap; }
+  .recap-hero .big{ font-family:'Fraunces',Georgia,serif; font-size:34px; line-height:1; font-weight:600; color:var(--pine); letter-spacing:-.02em; }
+  .recap-hero .big span{ font-family:'Inter',sans-serif; font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-left:6px; }
+  .recap-hero .big .num{ font-family:'Fraunces',Georgia,serif; font-size:inherit; font-weight:inherit; letter-spacing:inherit; text-transform:none; color:inherit; margin:0; }
+  .recap-chips{ display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+  .rchip{ font-size:10px; font-weight:800; letter-spacing:.03em; color:var(--muted); background:rgba(255,255,255,.55); border:1px solid rgba(255,255,255,.85); border-radius:999px; padding:4px 9px; }
+  .rchip b{ color:var(--pine); }
+  .rchip.up b{ color:#2E8B62; }
+  .rchip.down b{ color:#C0604E; }
+
+  .week-chart{ display:grid; grid-template-columns:repeat(7,1fr); gap:7px; margin-top:16px; align-items:end; }
+  .wd{ display:flex; flex-direction:column; align-items:center; gap:5px; min-width:0; }
+  .wd-bar{ position:relative; width:100%; height:64px; border-radius:8px; background:rgba(255,255,255,.4); border:1px solid rgba(255,255,255,.7); overflow:hidden; display:flex; align-items:flex-end; }
+  .wd-bar span{ display:block; width:100%; border-radius:6px 6px 0 0; background:linear-gradient(180deg,#5ECFC4,#2E9E9B); transition:height .3s ease; }
+  .wd.today .wd-bar span{ background:linear-gradient(180deg,#7FB3F0,#4C8FD6); }
+  .wd.zero .wd-bar span{ background:rgba(47,74,66,.14); }
+  .wd-val{ font-size:9.5px; font-weight:800; color:var(--teal2); line-height:1; height:10px; }
+  .wd-day{ font-size:9.5px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+  .wd.today .wd-day{ color:var(--pine); }
+
+  .goal{ margin-top:16px; }
+  .goal-track{ height:8px; border-radius:999px; background:rgba(47,74,66,.1); overflow:hidden; }
+  .goal-track > span{ display:block; height:100%; width:0; border-radius:999px; background:linear-gradient(90deg,var(--teal),var(--blue)); transition:width .3s ease; }
+  .goal-label{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; font-size:10.5px; font-weight:700; color:var(--dim); }
+  .goal-label b{ color:var(--pine); }
+  .month-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:14px; }
+  .mg{ padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.42); border:1px solid rgba(255,255,255,.8); min-width:0; }
+  .mg span{ display:block; font-size:9.5px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mg b{ display:block; margin-top:3px; font-family:'Fraunces',Georgia,serif; font-size:18px; font-weight:600; color:var(--pine); line-height:1.1; }
+  .mg b small{ font-family:'Inter',sans-serif; font-size:10px; font-weight:800; letter-spacing:.02em; color:var(--muted); margin-left:2px; }
+
+  /* ============ stats page — royal archive ============ */
+  .stats-panel.metaphor{
+    position:relative; overflow:hidden; padding:0;
+    color:#F1E9D8;
+    background:
+      radial-gradient(90% 85% at 100% 0%, rgba(190,72,52,.24), transparent 58%),
+      radial-gradient(70% 60% at 0% 100%, rgba(201,162,75,.12), transparent 62%),
+      linear-gradient(158deg,#171B23 0%,#1E2530 52%,#11151B 100%);
+    border:1px solid rgba(201,162,75,.42);
+    box-shadow:0 26px 60px rgba(18,32,44,.34), inset 0 1px 0 rgba(255,255,255,.07), inset 0 0 0 1px rgba(0,0,0,.25);
+  }
+  .stats-panel.metaphor::before{
+    content:""; position:absolute; inset:0; pointer-events:none; opacity:.55;
+    background:
+      repeating-linear-gradient(115deg, rgba(255,255,255,.045) 0 1px, transparent 1px 30px),
+      radial-gradient(circle at 22% 26%, rgba(255,255,255,.05) 0 1px, transparent 2px);
+    background-size:auto, 150px 150px;
+  }
+  .stats-panel.metaphor::after{
+    content:"V"; position:absolute; right:10px; bottom:-52px; pointer-events:none;
+    font-family:'Fraunces',Georgia,serif; font-size:210px; font-weight:700; line-height:1;
+    color:rgba(201,162,75,.06);
+  }
+
+  .mz-head{
+    position:relative; z-index:1;
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:20px;
+    padding:22px 26px 20px;
+    background:linear-gradient(90deg, rgba(201,162,75,.12), transparent 68%);
+    border-bottom:1px solid rgba(201,162,75,.24);
+  }
+  .mz-head::after{
+    content:""; position:absolute; left:26px; right:26px; bottom:-1px; height:1px;
+    background:linear-gradient(90deg, rgba(201,162,75,.85), rgba(201,162,75,0) 62%);
+  }
+  .mz-seal{
+    width:78px; height:78px; flex:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
+    clip-path:polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background:radial-gradient(circle at 32% 24%, rgba(255,255,255,.6), transparent 44%), linear-gradient(150deg,#EFDFB0,#C9A24B 55%,#8A6A2A);
+    color:#211607; filter:drop-shadow(0 10px 20px rgba(0,0,0,.4));
+  }
+  .mz-seal b{ font-family:'Fraunces',Georgia,serif; font-size:27px; font-weight:600; line-height:1; }
+  .mz-seal span{ font-size:7px; font-weight:800; letter-spacing:.24em; text-transform:uppercase; opacity:.7; }
+  .mz-id{ min-width:0; }
+  .mz-kicker{ font-size:9.5px; font-weight:800; letter-spacing:.3em; text-transform:uppercase; color:#C9A24B; }
+  .mz-rank{ font-family:'Fraunces',Georgia,serif; font-size:clamp(26px,3vw,34px); font-weight:600; line-height:1.05; color:#F7F0E2; margin:2px 0 9px; }
+  .mz-xp{ height:7px; max-width:420px; border-radius:999px; background:rgba(255,255,255,.09); overflow:hidden; box-shadow:inset 0 1px 2px rgba(0,0,0,.35); }
+  .mz-xp > span{ display:block; height:100%; width:0; border-radius:999px; background:linear-gradient(90deg,#C9A24B,#EFDFB0); transition:width .3s ease; box-shadow:0 0 12px rgba(201,162,75,.5); }
+  .mz-xp-label{ margin-top:6px; font-size:10.5px; font-weight:600; letter-spacing:.02em; color:rgba(241,233,216,.62); }
+  .mz-tier{ text-align:right; padding-left:18px; border-left:1px solid rgba(201,162,75,.28); }
+  .mz-tier-k{ display:block; font-size:8.5px; font-weight:800; letter-spacing:.24em; text-transform:uppercase; color:rgba(201,162,75,.8); }
+  .mz-tier-v{ display:block; margin-top:2px; font-family:'Fraunces',Georgia,serif; font-size:26px; line-height:1; color:#F1E9D8; }
+
+  .mz-stats{ position:relative; z-index:1; display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:20px 26px 16px; }
+  .mz-stat{
+    position:relative; display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:12px; align-items:center;
+    padding:13px 15px 13px 14px;
+    background:linear-gradient(120deg, rgba(255,255,255,.055), rgba(255,255,255,.012) 62%);
+    border:1px solid rgba(201,162,75,.16);
+    clip-path:polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+    transition:background .18s, border-color .18s, transform .18s;
+  }
+  .mz-stat::before{
+    content:""; position:absolute; left:0; top:0; bottom:0; width:3px;
+    background:var(--c); box-shadow:0 0 16px var(--c); opacity:.95;
+  }
+  .mz-stat:hover{ background:linear-gradient(120deg, rgba(255,255,255,.1), rgba(255,255,255,.02) 62%); border-color:rgba(201,162,75,.42); transform:translateX(2px); }
+  .mz-idx{ font-family:'Fraunces',Georgia,serif; font-size:12.5px; letter-spacing:.08em; text-align:center; color:rgba(201,162,75,.85); }
+  .mz-name{ font-size:10.5px; font-weight:800; letter-spacing:.17em; text-transform:uppercase; color:#EFE6D4; }
+  .mz-bar{ position:relative; height:7px; margin-top:8px; background:rgba(255,255,255,.07); overflow:hidden; }
+  .mz-bar > span{ display:block; height:100%; background:linear-gradient(90deg,var(--c), color-mix(in srgb, var(--c) 52%, #fff)); box-shadow:0 0 10px var(--c); transition:width .3s ease; }
+  .mz-bar::after{ content:""; position:absolute; inset:0; background:repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), #1a2029 calc(10% - 1px) 10%); }
+  .mz-read{ display:flex; align-items:center; gap:9px; }
+  .mz-val{ font-family:'Fraunces',Georgia,serif; font-size:30px; font-weight:600; line-height:1; color:#F7F0E2; min-width:2ch; text-align:right; }
+  .mz-grade{
+    display:grid; place-items:center; width:27px; height:27px; flex:none;
+    font-family:'Fraunces',Georgia,serif; font-size:14px; font-weight:700; line-height:1;
+    color:#211607; background:linear-gradient(150deg,#EFDFB0,#C9A24B);
+    clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);
+  }
+  .mz-grade[data-grade="S"]{ color:#FFF4EC; background:linear-gradient(150deg,#E4785F,#B2372B); }
+  .mz-grade[data-grade="D"]{ color:#2A2419; background:linear-gradient(150deg,#B9AE93,#867C67); }
+
+  .mz-foot{
+    position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    padding:12px 26px 18px; border-top:1px solid rgba(201,162,75,.2);
+    font-size:9.5px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:rgba(241,233,216,.45);
+  }
+  .mz-foot b{ color:#C9A24B; }
+
+  /* ============ drawer ============ */
+  .backdrop{ position:fixed; inset:0; z-index:60; background:rgba(34,53,46,.24); backdrop-filter:blur(3px); display:none; }
+  .backdrop.open{ display:block; }
+  .drawer{
+    position:fixed; top:12px; right:12px; bottom:12px; z-index:70; width:min(380px, calc(100% - 24px));
+    padding:22px; overflow-y:auto; border-radius:22px;
+    background:linear-gradient(160deg, rgba(255,255,255,.94), rgba(240,250,255,.86));
+    border:1px solid rgba(255,255,255,.95);
+    box-shadow:0 30px 70px rgba(34,53,46,.26);
+    backdrop-filter:blur(22px) saturate(1.6);
+    -webkit-backdrop-filter:blur(22px) saturate(1.6);
+    transform:translateX(calc(100% + 24px)); transition:transform .24s ease;
+  }
+  .drawer.open{ transform:none; }
+  .drawer .panel-head{ margin-bottom:18px; }
+  .drawer .panel-head h2{ font-family:'Fraunces',Georgia,serif; font-size:21px; font-weight:600; }
+  .close{ width:34px; height:34px; border-radius:10px; border:1px solid rgba(47,74,66,.14); background:rgba(255,255,255,.6); font-size:17px; color:var(--muted); }
+  .close:hover{ color:var(--pine); }
+  .field{ margin-bottom:14px; }
+  .field label{ display:block; font-size:12px; font-weight:800; color:var(--pine); margin-bottom:6px; }
+  .field input:not([type="range"]),.field select{
+    width:100%; padding:11px 12px; border-radius:11px; border:1px solid rgba(47,74,66,.16);
+    background:rgba(255,255,255,.72); outline:0;
+  }
+  .field input:not([type="range"]):focus,.field select:focus{ border-color:var(--teal); box-shadow:0 0 0 3px rgba(46,158,155,.13); }
+  .field select:invalid{ color:var(--dim); }
+  .type-hint,.xp-hint{ margin-top:7px; font-size:10.5px; font-weight:600; color:var(--dim); line-height:1.4; }
+  .type-hint b{ color:var(--teal2); font-weight:800; }
+
+  .field-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+  .field-row label{ margin:0; }
+  .xp-out{
+    font-family:'Fraunces',Georgia,serif; font-size:17px; font-weight:600; line-height:1.1;
+    color:var(--teal2); background:rgba(46,158,155,.10);
+    border:1px solid rgba(46,158,155,.24); border-radius:999px; padding:3px 11px;
+    white-space:nowrap;
+  }
+  .xp-slider-wrap{ display:flex; align-items:center; gap:10px; }
+  .xp-end{ font-size:10px; font-weight:800; letter-spacing:.04em; color:var(--dim); }
+  .field input[type="range"].xp-slider{
+    -webkit-appearance:none; appearance:none;
+    flex:1; min-width:0; width:auto; height:26px; padding:0; margin:0;
+    border:0; background:transparent; outline:0; cursor:pointer;
+    --p:18%;
+  }
+  .xp-slider::-webkit-slider-runnable-track{
+    height:8px; border-radius:999px;
+    background:linear-gradient(90deg,var(--teal) 0 var(--p), rgba(47,74,66,.14) var(--p) 100%);
+    border:1px solid rgba(255,255,255,.8);
+    box-shadow:inset 0 1px 2px rgba(38,96,128,.12);
+  }
+  .xp-slider::-moz-range-track{
+    height:8px; border-radius:999px; background:rgba(47,74,66,.14);
+    border:1px solid rgba(255,255,255,.8);
+  }
+  .xp-slider::-moz-range-progress{ height:8px; border-radius:999px; background:var(--teal); }
+  .xp-slider::-webkit-slider-thumb{
+    -webkit-appearance:none; appearance:none; width:20px; height:20px; border-radius:50%;
+    margin-top:-7px;
+    background:radial-gradient(circle at 35% 30%,#FFFFFF,#EAF8F6 48%,#BFE8E2);
+    border:2px solid #fff;
+    box-shadow:0 3px 8px rgba(38,96,128,.28), 0 0 0 1px rgba(46,158,155,.5);
+    transition:transform .12s, box-shadow .12s;
+  }
+  .xp-slider::-moz-range-thumb{
+    width:16px; height:16px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#FFFFFF,#EAF8F6 48%,#BFE8E2);
+    border:2px solid #fff;
+    box-shadow:0 3px 8px rgba(38,96,128,.28), 0 0 0 1px rgba(46,158,155,.5);
+  }
+  .xp-slider:hover::-webkit-slider-thumb{ transform:scale(1.08); }
+  .xp-slider:focus-visible::-webkit-slider-thumb{ box-shadow:0 0 0 4px rgba(46,158,155,.22), 0 3px 8px rgba(38,96,128,.28); }
+  .xp-slider:focus-visible::-moz-range-thumb{ box-shadow:0 0 0 4px rgba(46,158,155,.22); }
+  .form-actions{ display:flex; justify-content:flex-end; margin-top:18px; }
+
+  /* ============ toast ============ */
+  .toast{
+    position:fixed; left:50%; bottom:22px; z-index:90;
+    transform:translateX(-50%) translateY(14px);
+    padding:11px 17px; border-radius:12px; max-width:90vw;
+    background:rgba(255,255,255,.92); border:1px solid rgba(46,158,155,.38); color:var(--pine);
+    font-size:12.5px; font-weight:700; box-shadow:0 16px 36px rgba(34,53,46,.18);
+    opacity:0; pointer-events:none; transition:opacity .18s, transform .18s;
+    backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  }
+  .toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* ============ bottom nav ============ */
+  .bottomnav{ display:none; }
+
+  /* ============ responsive ============ */
+  @media (min-width:1200px){
+    .cube-stage{ height:250px; }
+    .cube-btn{ width:220px; height:230px; }
+    .cube{ --s:112px; }
+    .face b{ font-size:31px; }
+    .face span{ font-size:8px; }
+    .face i{ font-size:14px; }
+    .wd-bar{ height:78px; }
+  }
+  @media (max-width:980px){
+    .recap-grid{ grid-template-columns:1fr; }
+    .mz-stats{ grid-template-columns:1fr; }
+  }
+  @media (max-width:820px){
+    .home-grid{ grid-template-columns:1fr; }
+    .cube-panel{ max-width:520px; }
+  }
+  @media (max-width:640px){
+    .app{ padding:10px 10px 84px; }
+    .bar{ top:8px; padding:8px 10px; gap:10px; border-radius:16px; margin-bottom:18px; }
+    .tabs{ display:none; }
+    .brand .name{ display:none; }
+    .lvl{ display:none; }
+    .bar-end{ gap:0; }
+    .panel,.stats-panel{ padding:17px; }
+    .recap{ padding:17px; }
+    .page-head{ margin-bottom:16px; }
+    .page-head p{ font-size:13px; }
+    .home-kpis{ gap:6px; }
+    .kpi{ flex-direction:column; align-items:flex-start; gap:2px; padding:8px 10px; }
+    .kpi b{ font-size:17px; }
+    .cube-panel{ max-width:none; }
+    .cube-stage{ height:176px; }
+    .cube-btn{ width:150px; height:160px; }
+    .cube{ --s:84px; }
+    .face b{ font-size:24px; }
+    .cube-hint{ font-size:10px; }
+    .recap-hero .big{ font-size:28px; }
+    .recap-chips{ justify-content:flex-start; }
+    .mz-head{ grid-template-columns:auto minmax(0,1fr); gap:14px; padding:18px; }
+    .mz-head::after{ left:18px; right:18px; }
+    .mz-seal{ width:62px; height:62px; }
+    .mz-seal b{ font-size:22px; }
+    .mz-seal span{ font-size:6px; }
+    .mz-tier{ display:none; }
+    .mz-stats{ padding:16px 18px 12px; gap:10px; }
+    .mz-stat{ grid-template-columns:20px minmax(0,1fr) auto; gap:10px; padding:12px 13px 12px 12px; }
+    .mz-val{ font-size:26px; }
+    .mz-grade{ width:24px; height:24px; font-size:12.5px; }
+    .mz-foot{ padding:10px 18px 16px; }
+    .bottomnav{
+      display:grid; grid-template-columns:repeat(3,1fr); gap:2px;
+      position:fixed; left:10px; right:10px; bottom:10px; z-index:50;
+      padding:7px; border-radius:18px;
+      background:rgba(255,255,255,.78); border:1px solid rgba(255,255,255,.95);
+      box-shadow:0 16px 36px rgba(34,53,46,.18);
+      backdrop-filter:blur(18px) saturate(1.6); -webkit-backdrop-filter:blur(18px) saturate(1.6);
+    }
+    .bottomnav a{ display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 2px; border-radius:12px; font-size:9.5px; font-weight:800; color:var(--muted); position:relative; }
+    .bottomnav a .ic{ font-size:16px; line-height:1; }
+    .bottomnav a.active{ color:var(--teal2); background:rgba(46,158,155,.12); }
+    .bottomnav a.active::before{ content:""; position:absolute; top:1px; left:50%; transform:translateX(-50%); width:18px; height:2px; border-radius:2px; background:linear-gradient(90deg,var(--teal),var(--blue)); }
+  }
+  @media (max-width:400px){
+    .btn{ padding:9px 12px; }
+    .brand .mark{ width:30px; height:30px; }
+  }
+  @media (prefers-reduced-motion: reduce){
+    *{ animation:none !important; transition:none !important; }
+    html{ scroll-behavior:auto; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+  <header class="bar">
+    <a class="brand" href="#home" data-nav="home" aria-label="Lagoon home">
+      <span class="mark" aria-hidden="true">≈</span>
+      <span class="name">Lagoon</span>
+    </a>
+
+    <nav class="tabs" aria-label="Navigasi utama">
+      <a href="#home" data-nav="home" class="active">Home</a>
+      <a href="#quests" data-nav="quests">Quests</a>
+      <a href="#stats" data-nav="stats">Stats</a>
+    </nav>
+
+    <div class="bar-end">
+      <span class="lvl">Lv <b id="navLevel">08</b></span>
+      <button class="btn" data-open="form">+ Quest</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ============ HOME ============ -->
+    <section class="view active" data-view="home">
+      <div class="page-head">
+        <div>
+          <div class="kicker" id="dateLabel">Hari ini</div>
+          <h1>Hari ini.</h1>
+          <p id="homeSub">2 dari 4 quest selesai · +45 XP</p>
+        </div>
+      </div>
+
+      <div class="home-grid">
+        <section class="glass panel" aria-label="Quest hari ini">
+          <div class="panel-head">
+            <h2>Quest hari ini</h2>
+            <span class="count" id="homeCount">2 / 4</span>
+          </div>
+          <div class="progress"><span id="homeBar"></span></div>
+          <div class="home-kpis" aria-label="Ringkasan hari ini">
+            <div class="kpi"><span>Selesai</span><b id="kpiDone">2</b></div>
+            <div class="kpi"><span>Tersisa</span><b id="kpiLeft">2</b></div>
+            <div class="kpi xp"><span>XP hari ini</span><b id="kpiXp">+45</b></div>
+          </div>
+          <ul class="quest-list" id="questList"></ul>
+          <div class="empty" id="emptyHome" hidden>Belum ada quest. Tambah satu untuk mulai.</div>
+          <button class="add-row" data-open="form">+ Tambah quest</button>
+        </section>
+
+        <aside class="glass panel cube-panel" aria-label="Stats">
+          <div class="cube-stage">
+            <button class="cube-btn" data-nav="stats" aria-label="Kubus stats. Drag atau tombol panah untuk memutar. Klik untuk buka halaman stats." title="Drag untuk memutar · klik untuk stats">
+              <div class="cube" aria-hidden="true">
+                <div class="face f-front"><i>◎</i><span>FOCUS</span><b id="cfFocus">48</b></div>
+                <div class="face f-right"><i>▲</i><span>STRENGTH</span><b id="cfStrength">37</b></div>
+                <div class="face f-back"><i>✦</i><span>CREATIVITY</span><b id="cfCreativity">55</b></div>
+                <div class="face f-left"><i>◌</i><span>SOCIAL</span><b id="cfSocial">41</b></div>
+                <div class="face f-top"><i>⬡</i><span>DISCIPLINE</span><b id="cfDiscipline">62</b></div>
+                <div class="face f-bottom"><i>✧</i><span>LEVEL</span><b id="cfLevel">08</b></div>
+              </div>
+              <div class="cube-shadow" aria-hidden="true"></div>
+            </button>
+          </div>
+          <div class="cube-hint">Drag untuk putar · klik untuk stats</div>
+
+          <div class="cube-info">
+            <div class="ci-top">
+              <span>Level <b id="levelNum">08</b></span>
+              <span class="rank" id="rankText">Beginner</span>
+            </div>
+            <div class="xp"><span id="xpBar"></span></div>
+            <div class="xp-label"><span id="xpNow">1.640</span> / <span id="xpMax">2.500</span> XP</div>
+          </div>
+
+          <div class="stat-mini" id="statMini"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============ QUESTS ============ -->
+    <section class="view" data-view="quests">
+      <div class="page-head">
+        <div>
+          <div class="kicker">Semua quest</div>
+          <h1>Quests</h1>
+          <p>Rekap mingguan &amp; bulanan, lalu kelola quest-mu.</p>
+        </div>
+        <button class="btn" data-open="form">+ Quest</button>
+      </div>
+
+      <div class="recap-grid">
+        <section class="glass recap" aria-labelledby="weekTitle">
+          <div class="recap-head">
+            <div>
+              <div class="kicker">7 hari terakhir</div>
+              <h2 id="weekTitle">Rekap mingguan</h2>
+            </div>
+            <span class="recap-range" id="weekRange">—</span>
+          </div>
+          <div class="recap-hero">
+            <div class="big"><span class="num" id="weekXp">0</span><span>XP</span></div>
+            <div class="recap-chips" id="weekChips"></div>
+          </div>
+          <div class="week-chart" id="weekChart" aria-hidden="true"></div>
+        </section>
+
+        <section class="glass recap" aria-labelledby="monthTitle">
+          <div class="recap-head">
+            <div>
+              <div class="kicker">30 hari terakhir</div>
+              <h2 id="monthTitle">Rekap bulanan</h2>
+            </div>
+            <span class="recap-range" id="monthRange">—</span>
+          </div>
+          <div class="recap-hero">
+            <div class="big"><span class="num" id="monthXp">0</span><span>XP</span></div>
+          </div>
+          <div class="goal">
+            <div class="goal-track"><span id="monthBar"></span></div>
+            <div class="goal-label"><span id="monthGoalLabel">0 / 1.800 XP</span><b id="monthGoalPct">0%</b></div>
+          </div>
+          <div class="month-grid" id="monthGrid"></div>
+        </section>
+      </div>
+
+      <section class="glass panel" aria-label="Daftar quest">
+        <div class="toolbar">
+          <div class="seg" role="tablist" aria-label="Filter quest">
+            <button class="active" data-filter="all" role="tab">All</button>
+            <button data-filter="todo" role="tab">To do</button>
+            <button data-filter="done" role="tab">Done</button>
+          </div>
+          <span class="count" id="filterCount">4 quest</span>
+        </div>
+        <ul class="quest-list" id="questListAll"></ul>
+        <div class="empty" id="emptyAll" hidden>Tidak ada quest di filter ini.</div>
+      </section>
+    </section>
+
+    <!-- ============ STATS ============ -->
+    <section class="view" data-view="stats">
+      <div class="page-head">
+        <div>
+          <div class="kicker">Progress</div>
+          <h1>Stats</h1>
+          <p>Naik sesuai tipe quest yang kamu selesaikan.</p>
+        </div>
+      </div>
+
+      <section class="glass stats-panel metaphor" aria-label="Detail stats">
+        <div class="mz-head">
+          <div class="mz-seal">
+            <b id="statLevel">08</b>
+            <span>Level</span>
+          </div>
+          <div class="mz-id">
+            <div class="mz-kicker">Gelar</div>
+            <div class="mz-rank" id="statRank">Beginner</div>
+            <div class="mz-xp"><span id="statXpBar"></span></div>
+            <div class="mz-xp-label"><span id="statXpNow">1.640</span> / <span id="statXpMax">2.500</span> XP menuju level berikutnya</div>
+          </div>
+          <div class="mz-tier" aria-hidden="true">
+            <span class="mz-tier-k">Tingkat</span>
+            <span class="mz-tier-v" id="statTier">VIII</span>
+          </div>
+        </div>
+        <div class="mz-stats" id="statRows"></div>
+        <div class="mz-foot">
+          <span><b>Rank</b> D · C · B · A · S</span>
+          <span>Stats naik sesuai tipe quest</span>
+        </div>
+      </section>
+    </section>
+
+  </main>
+</div>
+
+<!-- ============ ADD QUEST ============ -->
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="form" aria-label="Tambah quest" aria-hidden="true">
+  <div class="panel-head">
+    <h2>Quest baru</h2>
+    <button class="close" type="button" data-close aria-label="Tutup">×</button>
+  </div>
+  <form id="addForm">
+    <div class="field">
+      <label for="qTitle">Judul aktivitas</label>
+      <input id="qTitle" required autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="qType">Tipe</label>
+      <select id="qType" required>
+        <option value="" selected>Pilih tipe quest</option>
+        <option value="study">Study → FOCUS</option>
+        <option value="fitness">Fitness → STRENGTH</option>
+        <option value="creative">Creative → CREATIVITY</option>
+        <option value="social">Social → SOCIAL</option>
+        <option value="challenge">Challenge → DISCIPLINE</option>
+        <option value="daily">Daily → DISCIPLINE</option>
+      </select>
+      <div class="type-hint" id="typeHint">Pilih tipe untuk melihat stat yang naik.</div>
+    </div>
+    <div class="field">
+      <div class="field-row">
+        <label for="qXp">Hadiah XP</label>
+        <output class="xp-out" id="xpOut" for="qXp">20 XP</output>
+      </div>
+      <div class="xp-slider-wrap">
+        <span class="xp-end">5</span>
+        <input id="qXp" class="xp-slider" type="range" min="5" max="100" step="5" value="20" aria-label="Hadiah XP" />
+        <span class="xp-end">100</span>
+      </div>
+      <div class="xp-hint">Geser ke kanan untuk hadiah XP lebih besar.</div>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn">Simpan quest</button>
+    </div>
+  </form>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- ============ MOBILE NAV ============ -->
+<nav class="bottomnav" aria-label="Navigasi bawah">
+  <a href="#home" data-nav="home" class="active"><span class="ic" aria-hidden="true">⌂</span><span>Home</span></a>
+  <a href="#quests" data-nav="quests"><span class="ic" aria-hidden="true">✦</span><span>Quests</span></a>
+  <a href="#stats" data-nav="stats"><span class="ic" aria-hidden="true">◔</span><span>Stats</span></a>
+</nav>
+
+<script>
+const TYPES = {
+  study:    { stat:'FOCUS',      color:'#4C8FD6' },
+  fitness:  { stat:'STRENGTH',   color:'#D9786A' },
+  creative: { stat:'CREATIVITY', color:'#8C6BC8' },
+  social:   { stat:'SOCIAL',     color:'#3E9C79' },
+  challenge:{ stat:'DISCIPLINE', color:'#C08B36' },
+  daily:    { stat:'DISCIPLINE', color:'#6E8B90' }
+};
+const STATS = [
+  ['FOCUS','#4C8FD6'],
+  ['STRENGTH','#4FAE8A'],
+  ['CREATIVITY','#9B7BD4'],
+  ['SOCIAL','#E0A85E'],
+  ['DISCIPLINE','#2E9E9B']
+];
+
+let state = {
+  view:'home', filter:'all',
+  xp:1640, xpMax:2500, level:8,
+  stats:{ FOCUS:48, STRENGTH:37, CREATIVITY:55, SOCIAL:41, DISCIPLINE:62 },
+  quests:[
+    { id:1, title:'30 menit jalan kaki', type:'fitness', xp:20, done:false },
+    { id:2, title:'Baca 1 bab buku', type:'study', xp:25, done:true },
+    { id:3, title:'Sapa 3 teman baru', type:'social', xp:20, done:true },
+    { id:4, title:'Quest harian kecil', type:'daily', xp:10, done:false }
+  ],
+  history:[],
+  nextId:5
+};
+
+const DAY_SHORT = ['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
+const MONTH_SHORT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+
+function dateKey(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function startOfToday(){ const d = new Date(); d.setHours(0,0,0,0); return d; }
+function shortDate(d){ return d.getDate() + ' ' + MONTH_SHORT[d.getMonth()]; }
+
+function seedHistory(){
+  if(Array.isArray(state.history) && state.history.length) return;
+  const hist = [];
+  let seed = 20261204;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const types = Object.keys(TYPES);
+  const today = startOfToday();
+
+  for(let i = 34; i >= 1; i--){
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const rest = rnd() < 0.16;
+    const count = rest ? 0 : 1 + Math.floor(rnd() * 4);
+    let xp = 0;
+    const tc = {};
+    for(let j = 0; j < count; j++){
+      const t = types[Math.floor(rnd() * types.length)];
+      const heavy = t === 'creative' || t === 'challenge';
+      const v = (heavy ? 25 : 15) + Math.floor(rnd() * 4) * 5;
+      xp += v;
+      tc[t] = (tc[t] || 0) + 1;
+    }
+    hist.push({ date: dateKey(d), xp, quests: count, types: tc });
+  }
+  state.history = hist;
+}
+
+function todayEntry(){
+  const done = state.quests.filter(q => q.done);
+  const types = {};
+  done.forEach(q => { types[q.type] = (types[q.type] || 0) + 1; });
+  return { date: dateKey(startOfToday()), xp: done.reduce((a,q) => a + q.xp, 0), quests: done.length, types };
+}
+
+function entriesForLast(n){
+  const map = new Map();
+  (state.history || []).forEach(e => map.set(e.date, e));
+  const t = todayEntry();
+  map.set(t.date, t);
+
+  const out = [];
+  const base = startOfToday();
+  for(let i = n - 1; i >= 0; i--){
+    const d = new Date(base);
+    d.setDate(d.getDate() - i);
+    const key = dateKey(d);
+    const e = map.get(key) || { xp:0, quests:0, types:{} };
+    out.push({ date:key, dateObj:d, xp:e.xp, quests:e.quests, types:e.types || {} });
+  }
+  return out;
+}
+
+function sumEntries(list){
+  return list.reduce((a,e) => {
+    a.xp += e.xp;
+    a.quests += e.quests;
+    if(e.quests > 0) a.active += 1;
+    Object.entries(e.types || {}).forEach(([t,c]) => { a.types[t] = (a.types[t] || 0) + c; });
+    return a;
+  }, { xp:0, quests:0, active:0, types:{} });
+}
+
+function dominantStat(types){
+  let best = '', bestN = 0;
+  Object.entries(types).forEach(([t,c]) => {
+    if(c > bestN){ best = (TYPES[t] && TYPES[t].stat) || t.toUpperCase(); bestN = c; }
+  });
+  return best || '—';
+}
+
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function save(){ try{ localStorage.setItem('lagoonSimple', JSON.stringify(state)); }catch(e){} }
+function load(){ try{ const s = localStorage.getItem('lagoonSimple'); if(s) state = Object.assign(state, JSON.parse(s)); }catch(e){} }
+
+function questRow(q){
+  const t = TYPES[q.type] || TYPES.daily;
+  return `<li class="quest ${q.done?'done':''}" style="--qc:${t.color}" data-id="${q.id}">
+    <button class="check" data-toggle="${q.id}" aria-pressed="${q.done}" aria-label="${q.done?'Tandai belum selesai':'Tandai selesai'}: ${esc(q.title)}">${q.done?'✓':''}</button>
+    <div class="q-body">
+      <div class="q-title">${esc(q.title)}</div>
+      <div class="q-meta">
+        <span class="q-tag q-type">${q.type}</span>
+        <span class="q-tag"><i style="background:${t.color}"></i>${t.stat}</span>
+        <span class="q-tag q-xp">+${q.xp} XP</span>
+        <span class="q-status ${q.done?'done':''}">${q.done?'Selesai':'Belum'}</span>
+      </div>
+    </div>
+  </li>`;
+}
+
+function renderQuests(){
+  const done = state.quests.filter(q=>q.done).length;
+  const total = state.quests.length;
+  const pct = total ? Math.round(done/total*100) : 0;
+  const xpToday = state.quests.filter(q=>q.done).reduce((a,q)=>a+q.xp,0);
+
+  $('#emptyHome').hidden = total > 0;
+  $('#homeCount').textContent = done + ' / ' + total;
+  $('#homeBar').style.width = pct + '%';
+  $('#homeSub').textContent = done + ' dari ' + total + ' quest selesai · ' + (xpToday ? '+'+xpToday+' XP' : 'belum ada XP');
+  $('#kpiDone').textContent = done;
+  $('#kpiLeft').textContent = total - done;
+  $('#kpiXp').textContent = xpToday ? '+'+xpToday : '0';
+
+  const filter = state.filter;
+  const ordered = [...state.quests].sort((a,b) => (a.done?1:0) - (b.done?1:0) || a.id - b.id);
+  const filtered = ordered.filter(q =>
+    filter === 'todo' ? !q.done : filter === 'done' ? q.done : true
+  );
+  $('#questList').innerHTML = ordered.map(questRow).join('');
+  $('#questListAll').innerHTML = filtered.map(questRow).join('');
+  $('#emptyAll').hidden = filtered.length > 0;
+  $('#filterCount').textContent = filtered.length + ' quest';
+}
+
+function renderRecap(){
+  const week = entriesForLast(7);
+  const prevWeek = entriesForLast(14).slice(0, 7);
+  const w = sumEntries(week);
+  const p = sumEntries(prevWeek);
+  const todayKey = dateKey(startOfToday());
+
+  $('#weekXp').textContent = w.xp.toLocaleString('id-ID');
+  $('#weekRange').textContent = shortDate(week[0].dateObj) + ' – ' + shortDate(week[6].dateObj);
+
+  let deltaChip = '<span class="rchip">minggu pertama</span>';
+  if(p.xp){
+    const delta = Math.round((w.xp - p.xp) / p.xp * 100);
+    deltaChip = `<span class="rchip ${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '▲' : '▼'} <b>${Math.abs(delta)}%</b> vs minggu lalu</span>`;
+  }
+  $('#weekChips').innerHTML =
+    `<span class="rchip"><b>${w.quests}</b> quest</span>` +
+    `<span class="rchip"><b>${w.active}</b> hari aktif</span>` +
+    deltaChip;
+
+  const maxXp = Math.max(...week.map(e => e.xp), 1);
+  $('#weekChart').innerHTML = week.map(e => {
+    const h = e.xp ? Math.max(6, Math.round(e.xp / maxXp * 100)) : 0;
+    return `<div class="wd ${e.date === todayKey ? 'today' : ''} ${e.xp ? '' : 'zero'}" title="${shortDate(e.dateObj)}: +${e.xp} XP · ${e.quests} quest">
+      <div class="wd-val">${e.xp || ''}</div>
+      <div class="wd-bar"><span style="height:${h}%"></span></div>
+      <div class="wd-day">${DAY_SHORT[e.dateObj.getDay()]}</div>
+    </div>`;
+  }).join('');
+
+  const month = entriesForLast(30);
+  const m = sumEntries(month);
+  const goal = 1800;
+  const pct = Math.min(100, Math.round(m.xp / goal * 100));
+
+  $('#monthXp').textContent = m.xp.toLocaleString('id-ID');
+  $('#monthRange').textContent = shortDate(month[0].dateObj) + ' – ' + shortDate(month[29].dateObj);
+  $('#monthBar').style.width = pct + '%';
+  $('#monthGoalLabel').textContent = m.xp.toLocaleString('id-ID') + ' / ' + goal.toLocaleString('id-ID') + ' XP';
+  $('#monthGoalPct').textContent = pct + '%';
+
+  const grid = [
+    ['Quest selesai', m.quests],
+    ['Hari aktif', m.active + '<small>/30</small>'],
+    ['Rata-rata/hari', Math.round(m.xp / 30) + '<small>XP</small>'],
+    ['Stat dominan', dominantStat(m.types)]
+  ];
+  $('#monthGrid').innerHTML = grid.map(([label,val]) =>
+    `<div class="mg"><span>${label}</span><b>${val}</b></div>`
+  ).join('');
+}
+
+const STAT_ROMAN = ['I','II','III','IV','V'];
+
+function toRoman(num){
+  const map = [[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']];
+  let n = Math.max(0, Math.floor(num || 0)), out = '';
+  map.forEach(([v,s]) => { while(n >= v){ out += s; n -= v; } });
+  return out || '—';
+}
+
+function statGrade(v){
+  if(v >= 75) return 'S';
+  if(v >= 60) return 'A';
+  if(v >= 45) return 'B';
+  if(v >= 30) return 'C';
+  return 'D';
+}
+
+function renderStats(){
+  const pct = Math.min(100, Math.round(state.xp / state.xpMax * 100));
+  const rank = state.level < 5 ? 'Wanderer' : state.level < 10 ? 'Beginner' : state.level < 20 ? 'Explorer' : 'Luminary';
+
+  $('#navLevel').textContent = String(state.level).padStart(2,'0');
+  $('#levelNum').textContent = String(state.level).padStart(2,'0');
+  $('#rankText').textContent = rank;
+  $('#xpNow').textContent = state.xp.toLocaleString('id-ID');
+  $('#xpMax').textContent = state.xpMax.toLocaleString('id-ID');
+  $('#xpBar').style.width = pct + '%';
+
+  $('#statLevel').textContent = String(state.level).padStart(2,'0');
+  $('#statRank').textContent = rank;
+  $('#statXpNow').textContent = state.xp.toLocaleString('id-ID');
+  $('#statXpMax').textContent = state.xpMax.toLocaleString('id-ID');
+  $('#statXpBar').style.width = pct + '%';
+  $('#statTier').textContent = toRoman(state.level);
+
+  $('#cfFocus').textContent = state.stats.FOCUS;
+  $('#cfStrength').textContent = state.stats.STRENGTH;
+  $('#cfCreativity').textContent = state.stats.CREATIVITY;
+  $('#cfSocial').textContent = state.stats.SOCIAL;
+  $('#cfDiscipline').textContent = state.stats.DISCIPLINE;
+  $('#cfLevel').textContent = String(state.level).padStart(2,'0');
+
+  $('#statMini').innerHTML = STATS.map(([name,color]) =>
+    `<div class="sm" style="--c:${color}"><i></i>${name}<b>${state.stats[name]}</b></div>`
+  ).join('');
+
+  $('#statRows').innerHTML = STATS.map(([name,color], i) => {
+    const v = state.stats[name];
+    const g = statGrade(v);
+    return `<div class="mz-stat" style="--c:${color}">
+      <span class="mz-idx">${STAT_ROMAN[i] || (i+1)}</span>
+      <div class="mz-body">
+        <div class="mz-name">${name}</div>
+        <div class="mz-bar"><span style="width:${Math.min(100, Math.max(3, v))}%"></span></div>
+      </div>
+      <div class="mz-read">
+        <b class="mz-val">${v}</b>
+        <span class="mz-grade" data-grade="${g}" title="Rank ${g}">${g}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function render(){ renderQuests(); renderRecap(); renderStats(); }
+
+/* ============ interactive cube ============ */
+const cubeEl = document.querySelector('.cube');
+const cubeBtn = document.querySelector('.cube-btn');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const ROT_X_LIMIT = 55;   // batas putaran vertikal supaya kubus tidak pernah "gepeng"
+const ROT_X_SAFE  = 66;   // batas akhir termasuk tilt hover
+function clampRotX(v){ return Math.max(-ROT_X_LIMIT, Math.min(ROT_X_LIMIT, v)); }
+function clampViewX(v){ return Math.max(-ROT_X_SAFE, Math.min(ROT_X_SAFE, v)); }
+
+let rotX = -22, rotY = -32;
+let velX = 0, velY = 0;
+let dragging = false, moved = 0, suppressNav = false;
+let lastX = 0, lastY = 0;
+let tiltX = 0, tiltY = 0, targetTiltX = 0, targetTiltY = 0;
+const AUTO_SPIN = reduceMotion ? 0 : 0.12;
+
+function applyCube(){
+  // clamp gabungan rotasi + tilt: kubus tetap terlihat 3D, tidak pernah sejajar kamera
+  const x = clampViewX(rotX + tiltX);
+  const y = rotY + tiltY;
+  cubeEl.style.transform = 'rotateX(' + x + 'deg) rotateY(' + y + 'deg)';
+}
+
+function cubeLoop(){
+  if(!dragging){
+    rotX += velX;
+    rotY += velY;
+    if(rotX > ROT_X_LIMIT){ rotX = ROT_X_LIMIT; velX = 0; }
+    if(rotX < -ROT_X_LIMIT){ rotX = -ROT_X_LIMIT; velX = 0; }
+    velX *= 0.945;
+    velY *= 0.945;
+    if(Math.abs(velX) < 0.01) velX = 0;
+    if(Math.abs(velY) < 0.01) velY = 0;
+    rotY += AUTO_SPIN;
+  }
+  tiltX += (targetTiltX - tiltX) * 0.12;
+  tiltY += (targetTiltY - tiltY) * 0.12;
+  applyCube();
+  requestAnimationFrame(cubeLoop);
+}
+requestAnimationFrame(cubeLoop);
+
+cubeBtn.addEventListener('pointerdown', e => {
+  if(e.pointerType === 'mouse' && e.button !== 0) return;
+  dragging = true;
+  moved = 0;
+  velX = 0; velY = 0;
+  lastX = e.clientX; lastY = e.clientY;
+  targetTiltX = 0; targetTiltY = 0;
+  cubeBtn.classList.add('dragging');
+  try{ cubeBtn.setPointerCapture(e.pointerId); }catch(err){}
+});
+
+cubeBtn.addEventListener('pointermove', e => {
+  if(dragging){
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    rotY += dx * 0.55;
+    rotX = clampRotX(rotX - dy * 0.55);
+    velY = dx * 0.55;
+    velX = -dy * 0.55;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    applyCube();
+    e.preventDefault();
+  } else {
+    const rect = cubeBtn.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width - 0.5;
+    const py = (e.clientY - rect.top) / rect.height - 0.5;
+    targetTiltY = px * 16;
+    targetTiltX = -py * 16;
+  }
+});
+
+function endCubeDrag(e){
+  if(!dragging) return;
+  dragging = false;
+  cubeBtn.classList.remove('dragging');
+  if(e && e.pointerId != null){
+    try{ if(cubeBtn.hasPointerCapture(e.pointerId)) cubeBtn.releasePointerCapture(e.pointerId); }catch(err){}
+  }
+  if(moved > 8){
+    suppressNav = true;
+    setTimeout(()=>{ suppressNav = false; }, 350);
+  }
+}
+cubeBtn.addEventListener('pointerup', endCubeDrag);
+cubeBtn.addEventListener('pointercancel', endCubeDrag);
+cubeBtn.addEventListener('pointerleave', () => {
+  if(!dragging){ targetTiltX = 0; targetTiltY = 0; }
+});
+
+cubeBtn.addEventListener('click', e => {
+  if(suppressNav){
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNav = false;
+  }
+});
+
+cubeBtn.addEventListener('keydown', e => {
+  const step = 14;
+  if(e.key === 'ArrowLeft'){ rotY -= step; e.preventDefault(); applyCube(); }
+  else if(e.key === 'ArrowRight'){ rotY += step; e.preventDefault(); applyCube(); }
+  else if(e.key === 'ArrowUp'){ rotX = clampRotX(rotX - step); e.preventDefault(); applyCube(); }
+  else if(e.key === 'ArrowDown'){ rotX = clampRotX(rotX + step); e.preventDefault(); applyCube(); }
+});
+
+/* toast */
+let toastTimer;
+function showToast(msg){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove('show'), 1700);
+}
+
+/* routing */
+const VIEWS = ['home','quests','stats'];
+const TITLES = { home:'Home', quests:'Quests', stats:'Stats' };
+
+function setView(v, { push = true, scroll = true } = {}){
+  if(!VIEWS.includes(v)) v = 'home';
+  state.view = v;
+  $$('.view').forEach(el => el.classList.toggle('active', el.dataset.view === v));
+  $$('[data-nav]').forEach(a => {
+    const on = a.dataset.nav === v;
+    a.classList.toggle('active', on);
+    if(on) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+  });
+  document.title = TITLES[v] + ' · Lagoon';
+  if(push && location.hash !== '#'+v) history.pushState({view:v}, '', '#'+v);
+  closeDrawer();
+  save();
+  if(scroll) window.scrollTo({ top:0, behavior:'smooth' });
+}
+
+/* drawer */
+function openDrawer(){
+  $('#backdrop').classList.add('open');
+  $('#form').classList.add('open');
+  $('#form').setAttribute('aria-hidden','false');
+  setTimeout(()=>$('#qTitle').focus(), 120);
+}
+function closeDrawer(){
+  $('#backdrop').classList.remove('open');
+  $('#form').classList.remove('open');
+  $('#form').setAttribute('aria-hidden','true');
+}
+
+/* complete quest */
+function toggleQuest(id){
+  const q = state.quests.find(x => x.id === id);
+  if(!q) return;
+  const stat = TYPES[q.type].stat;
+  q.done = !q.done;
+
+  if(q.done){
+    state.xp += q.xp;
+    state.stats[stat] += 1;
+    showToast('+' + q.xp + ' XP · +' + stat);
+  } else {
+    state.xp = Math.max(0, state.xp - q.xp);
+    state.stats[stat] = Math.max(0, state.stats[stat] - 1);
+  }
+
+  while(state.xp >= state.xpMax){
+    state.xp -= state.xpMax;
+    state.level += 1;
+    state.xpMax += 250;
+    showToast('Level up! Sekarang level ' + state.level);
+  }
+
+  render();
+  save();
+}
+
+/* events */
+document.addEventListener('click', e => {
+  const nav = e.target.closest('[data-nav]');
+  if(nav){ e.preventDefault(); setView(nav.dataset.nav); return; }
+
+  const open = e.target.closest('[data-open]');
+  if(open){ e.preventDefault(); openDrawer(); return; }
+
+  if(e.target.closest('[data-close]')){ closeDrawer(); return; }
+  if(e.target.id === 'backdrop'){ closeDrawer(); return; }
+
+  const toggle = e.target.closest('[data-toggle]');
+  if(toggle){ toggleQuest(+toggle.dataset.toggle); return; }
+
+  const filter = e.target.closest('[data-filter]');
+  if(filter){
+    state.filter = filter.dataset.filter;
+    $$('.seg button').forEach(b => b.classList.toggle('active', b === filter));
+    renderQuests(); save();
+  }
+});
+
+$('#addForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const type = $('#qType').value;
+  if(!type){
+    showToast('Pilih tipe quest dulu.');
+    $('#qType').focus();
+    return;
+  }
+  const xp = Math.max(5, Math.min(100, +$('#qXp').value || 20));
+  state.quests.push({
+    id: state.nextId++,
+    title: $('#qTitle').value.trim() || 'Quest baru',
+    type, xp, done:false
+  });
+  $('#addForm').reset();
+  syncXp();
+  syncTypeHint();
+  closeDrawer();
+  render();
+  save();
+  showToast('Quest baru ditambahkan.');
+});
+
+/* XP slider + type hint */
+const xpSlider = $('#qXp');
+const xpOut = $('#xpOut');
+function syncXp(){
+  const min = +xpSlider.min, max = +xpSlider.max, val = +xpSlider.value;
+  const pct = ((val - min) / (max - min)) * 100;
+  xpSlider.style.setProperty('--p', pct + '%');
+  xpOut.textContent = val + ' XP';
+}
+function syncTypeHint(){
+  const type = $('#qType').value;
+  const hint = $('#typeHint');
+  if(type && TYPES[type]){
+    hint.innerHTML = 'Menaikkan <b>' + TYPES[type].stat + '</b>';
+  } else {
+    hint.textContent = 'Pilih tipe untuk melihat stat yang naik.';
+  }
+}
+xpSlider.addEventListener('input', syncXp);
+$('#qType').addEventListener('change', syncTypeHint);
+
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape'){ closeDrawer(); return; }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if(typing) return;
+  const map = { '1':'home', '2':'quests', '3':'stats' };
+  if(map[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey){ e.preventDefault(); setView(map[e.key]); }
+});
+
+window.addEventListener('popstate', () => {
+  const v = (location.hash || '#home').replace('#','');
+  setView(v, { push:false, scroll:false });
+});
+window.addEventListener('hashchange', () => {
+  const v = (location.hash || '#home').replace('#','');
+  if(v !== state.view) setView(v, { push:false, scroll:false });
+});
+
+/* date */
+try{
+  const d = new Date().toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long' });
+  $('#dateLabel').textContent = d;
+}catch(e){}
+
+/* init */
+load();
+seedHistory();
+render();
+syncXp();
+syncTypeHint();
+save();
+const start = (location.hash || '').replace('#','') || state.view || 'home';
+setView(start, { push:false });
+</script>
+
+</body>
+</html>

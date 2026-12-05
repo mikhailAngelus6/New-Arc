@@ -1,0 +1,67 @@
+create extension if not exists pgcrypto;
+
+create table if not exists lagoon_users (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  email text not null unique,
+  password_hash text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists lagoon_quests (
+  id text primary key,
+  user_id uuid references lagoon_users(id) on delete cascade,
+  title text not null,
+  type text not null,
+  stat text not null,
+  xp integer not null check (xp >= 0 and xp <= 1000),
+  completed boolean not null default false,
+  scheduled_for date not null default current_date,
+  scheduled_time time,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table lagoon_quests
+  add column if not exists user_id uuid references lagoon_users(id) on delete cascade;
+
+alter table lagoon_quests
+  add column if not exists scheduled_for date not null default current_date;
+
+alter table lagoon_quests
+  add column if not exists scheduled_time time;
+
+alter table lagoon_quests
+  add column if not exists updated_at timestamptz not null default now();
+
+create table if not exists lagoon_quest_completions (
+  quest_id text not null references lagoon_quests(id) on delete cascade,
+  completed_on date not null,
+  created_at timestamptz not null default now(),
+  primary key (quest_id, completed_on)
+);
+
+create index if not exists lagoon_quests_user_date_idx
+  on lagoon_quests(user_id, scheduled_for);
+
+create index if not exists lagoon_quest_completions_date_idx
+  on lagoon_quest_completions(completed_on);
+
+create table if not exists lagoon_sessions (
+  id uuid primary key,
+  user_id uuid not null references lagoon_users(id) on delete cascade,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists lagoon_sessions_user_idx
+  on lagoon_sessions(user_id);
+
+create index if not exists lagoon_sessions_expiry_idx
+  on lagoon_sessions(expires_at);
+
+create table if not exists lagoon_migrations (
+  name text primary key,
+  applied_at timestamptz not null default now()
+);
