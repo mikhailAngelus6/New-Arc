@@ -28,7 +28,7 @@ export async function action({ request }) {
 }
 
 export function meta() {
-  return [{ title: "Sign Up - Angelus Daily" }];
+  return [{ title: "Sign Up - Day - 1" }];
 }
 
 export default function Signup() {
@@ -36,7 +36,7 @@ export default function Signup() {
   return (
     <main className="auth-page">
       <section className="auth-card">
-        <p className="auth-brand">Angelus Daily</p>
+        <p className="auth-brand">Day - 1</p>
         <h1>Create account</h1>
         <p>Start tracking your daily quests.</p>
         {actionData?.error && <p className="auth-error">{actionData.error}</p>}

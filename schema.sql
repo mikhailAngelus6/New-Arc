@@ -17,11 +17,19 @@ create table if not exists lagoon_quests (
   stat text not null,
   xp integer not null check (xp >= 0 and xp <= 1000),
   completed boolean not null default false,
+  archived boolean not null default false,
+  recurring boolean not null default true,
   scheduled_for date not null default current_date,
   scheduled_time time,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table lagoon_quests
+  add column if not exists archived boolean not null default false;
+
+alter table lagoon_quests
+  add column if not exists recurring boolean not null default true;
 
 alter table lagoon_quests
   add column if not exists user_id uuid references lagoon_users(id) on delete cascade;
@@ -40,6 +48,13 @@ create table if not exists lagoon_quest_completions (
   completed_on date not null,
   created_at timestamptz not null default now(),
   primary key (quest_id, completed_on)
+);
+
+create table if not exists lagoon_quest_kept_dates (
+  quest_id text not null references lagoon_quests(id) on delete cascade,
+  kept_on date not null,
+  created_at timestamptz not null default now(),
+  primary key (quest_id, kept_on)
 );
 
 create index if not exists lagoon_quests_user_date_idx

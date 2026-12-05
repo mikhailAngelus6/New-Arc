@@ -39,12 +39,20 @@ export async function ensureSchema() {
       stat text not null,
       xp integer not null check (xp >= 0 and xp <= 1000),
       completed boolean not null default false,
+      archived boolean not null default false,
+      recurring boolean not null default true,
       scheduled_for date not null default current_date,
       scheduled_time time,
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
     );
   `);
+  await db.query(
+    "alter table lagoon_quests add column if not exists archived boolean not null default false",
+  );
+  await db.query(
+    "alter table lagoon_quests add column if not exists recurring boolean not null default true",
+  );
   await db.query(
     "alter table lagoon_quests add column if not exists scheduled_for date not null default current_date",
   );
@@ -63,6 +71,14 @@ export async function ensureSchema() {
       completed_on date not null,
       created_at timestamptz not null default now(),
       primary key (quest_id, completed_on)
+    );
+  `);
+  await db.query(`
+    create table if not exists lagoon_quest_kept_dates (
+      quest_id text not null references lagoon_quests(id) on delete cascade,
+      kept_on date not null,
+      created_at timestamptz not null default now(),
+      primary key (quest_id, kept_on)
     );
   `);
   await db.query(`
@@ -106,6 +122,19 @@ export async function ensureSchema() {
       await client.query(`
         insert into lagoon_quest_completions(quest_id, completed_on)
         select id, current_date from lagoon_quests where completed = true
+        on conflict do nothing
+      `);
+    }
+    const keptMigration = await client.query(
+      "insert into lagoon_migrations(name) values('kept-dates-backfill-v1') on conflict do nothing returning name",
+    );
+    if (keptMigration.rowCount) {
+      await client.query(`
+        insert into lagoon_quest_kept_dates(quest_id, kept_on)
+        select c.quest_id, c.completed_on
+        from lagoon_quest_completions c
+        join lagoon_quests q on q.id = c.quest_id
+        where q.archived = true
         on conflict do nothing
       `);
     }

@@ -22,7 +22,7 @@ export async function action({ request }) {
 }
 
 export function meta() {
-  return [{ title: "Login - Angelus Daily" }];
+  return [{ title: "Login - Day - 1" }];
 }
 
 export default function Login() {
@@ -30,7 +30,7 @@ export default function Login() {
   return (
     <main className="auth-page">
       <section className="auth-card">
-        <p className="auth-brand">Angelus Daily</p>
+        <p className="auth-brand">Day - 1</p>
         <h1>Welcome back</h1>
         <p>Sign in to continue your quests.</p>
         {actionData?.error && <p className="auth-error">{actionData.error}</p>}

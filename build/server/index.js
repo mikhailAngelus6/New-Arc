@@ -121,7 +121,7 @@ const entryServer = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineP
   __proto__: null,
   default: handleRequest
 }, Symbol.toStringTag, { value: "Module" }));
-const styles = "/assets/styles-C4_b_Xs7.css";
+const styles = "/assets/styles-CivtAgae.css";
 const links$2 = () => [
   { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -211,12 +211,20 @@ async function ensureSchema() {
       stat text not null,
       xp integer not null check (xp >= 0 and xp <= 1000),
       completed boolean not null default false,
+      archived boolean not null default false,
+      recurring boolean not null default true,
       scheduled_for date not null default current_date,
       scheduled_time time,
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
     );
   `);
+  await db.query(
+    "alter table lagoon_quests add column if not exists archived boolean not null default false"
+  );
+  await db.query(
+    "alter table lagoon_quests add column if not exists recurring boolean not null default true"
+  );
   await db.query(
     "alter table lagoon_quests add column if not exists scheduled_for date not null default current_date"
   );
@@ -235,6 +243,14 @@ async function ensureSchema() {
       completed_on date not null,
       created_at timestamptz not null default now(),
       primary key (quest_id, completed_on)
+    );
+  `);
+  await db.query(`
+    create table if not exists lagoon_quest_kept_dates (
+      quest_id text not null references lagoon_quests(id) on delete cascade,
+      kept_on date not null,
+      created_at timestamptz not null default now(),
+      primary key (quest_id, kept_on)
     );
   `);
   await db.query(`
@@ -278,6 +294,19 @@ async function ensureSchema() {
       await client.query(`
         insert into lagoon_quest_completions(quest_id, completed_on)
         select id, current_date from lagoon_quests where completed = true
+        on conflict do nothing
+      `);
+    }
+    const keptMigration = await client.query(
+      "insert into lagoon_migrations(name) values('kept-dates-backfill-v1') on conflict do nothing returning name"
+    );
+    if (keptMigration.rowCount) {
+      await client.query(`
+        insert into lagoon_quest_kept_dates(quest_id, kept_on)
+        select c.quest_id, c.completed_on
+        from lagoon_quest_completions c
+        join lagoon_quests q on q.id = c.quest_id
+        where q.archived = true
         on conflict do nothing
       `);
     }
@@ -418,12 +447,12 @@ async function action$2({ request }) {
   }
 }
 function meta$2() {
-  return [{ title: "Sign Up - Angelus Daily" }];
+  return [{ title: "Sign Up - Day - 1" }];
 }
 function Signup() {
   const actionData = useActionData();
   return /* @__PURE__ */ jsx("main", { className: "auth-page", children: /* @__PURE__ */ jsxs("section", { className: "auth-card", children: [
-    /* @__PURE__ */ jsx("p", { className: "auth-brand", children: "Angelus Daily" }),
+    /* @__PURE__ */ jsx("p", { className: "auth-brand", children: "Day - 1" }),
     /* @__PURE__ */ jsx("h1", { children: "Create account" }),
     /* @__PURE__ */ jsx("p", { children: "Start tracking your daily quests." }),
     (actionData == null ? void 0 : actionData.error) && /* @__PURE__ */ jsx("p", { className: "auth-error", children: actionData.error }),
@@ -488,7 +517,7 @@ function datesInRange(start, end) {
 }
 function getOccurrences(quests, start, end) {
   return quests.flatMap((quest) => {
-    const isDailyOccurrence = quest.type === "DAILY";
+    const isDailyOccurrence = quest.type === "DAILY" && quest.recurring !== false;
     let dates = [];
     if (isDailyOccurrence) {
       const firstDate = quest.scheduledFor > start ? quest.scheduledFor : start;
@@ -496,7 +525,8 @@ function getOccurrences(quests, start, end) {
     } else if (quest.scheduledFor >= start && quest.scheduledFor <= end) {
       dates = [quest.scheduledFor];
     }
-    return dates.flatMap((date) => {
+    const visibleDates = quest.archived ? dates.filter((date) => (quest.keptDates ?? []).includes(date)) : dates;
+    return visibleDates.flatMap((date) => {
       const override = (quest.occurrenceOverrides ?? []).find((item) => item.date === date);
       if (override == null ? void 0 : override.deleted) return [];
       return [{
@@ -517,7 +547,6 @@ const questStatByType = {
   CHALLENGE: "DISCIPLINE",
   DAILY: "DISCIPLINE"
 };
-dateKey(/* @__PURE__ */ new Date());
 const legacySeedTitles = {
   "30 menit jalan kaki": "Take a 30-minute walk",
   "Quest harian kecil": "Complete a small daily quest",
@@ -535,7 +564,7 @@ async function loader$1({ request }) {
     const userResult = await db.query("select name,email from lagoon_users where id = $1", [userId]);
     profile = userResult.rows[0] ?? profile;
     const result = await db.query(
-      `select id,title,type,stat,xp,scheduled_for::text as scheduled_for,
+      `select id,title,type,stat,xp,archived,recurring,scheduled_for::text as scheduled_for,
               scheduled_time::text as scheduled_time
        from lagoon_quests where user_id = $1 order by created_at asc`,
       [userId]
@@ -552,6 +581,19 @@ async function loader$1({ request }) {
       const dates = completionDates.get(quest_id) ?? [];
       dates.push(completed_on);
       completionDates.set(quest_id, dates);
+    });
+    const keptResult = await db.query(
+      `select k.quest_id,k.kept_on::text as kept_on
+       from lagoon_quest_kept_dates k
+       join lagoon_quests q on q.id = k.quest_id
+       where q.user_id = $1`,
+      [userId]
+    );
+    const keptDates = /* @__PURE__ */ new Map();
+    keptResult.rows.forEach(({ quest_id, kept_on }) => {
+      const dates = keptDates.get(quest_id) ?? [];
+      dates.push(kept_on);
+      keptDates.set(quest_id, dates);
     });
     const overrideResult = await db.query(
       `select o.quest_id,o.occurrence_date::text as occurrence_date,o.is_deleted,
@@ -587,9 +629,12 @@ async function loader$1({ request }) {
           type: quest.type,
           stat: questStatByType[quest.type] ?? (quest.stat === "FOCUS" ? "KNOWLEDGE" : quest.stat),
           xp: quest.xp,
+          archived: Boolean(quest.archived),
+          recurring: quest.recurring !== false,
           scheduledFor: quest.scheduled_for,
           scheduledTime: ((_a = quest.scheduled_time) == null ? void 0 : _a.slice(0, 5)) ?? "",
           completedDates: completionDates.get(quest.id) ?? [],
+          keptDates: keptDates.get(quest.id) ?? [],
           occurrenceOverrides: occurrenceOverrides.get(quest.id) ?? []
         };
       }),
@@ -696,14 +741,14 @@ async function action$1({ request }) {
       try {
         await client.query("begin");
         const existing = await client.query(
-          "select id,type from lagoon_quests where id = $1 and user_id = $2 for update",
+          "select id,type,recurring from lagoon_quests where id = $1 and user_id = $2 for update",
           [id, userId]
         );
         if (!existing.rowCount) {
           await client.query("rollback");
           return json({ error: "The quest could not be found." }, { status: 404 });
         }
-        if (existing.rows[0].type === "DAILY") {
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring) {
           const completion2 = await client.query(
             "select 1 from lagoon_quest_completions where quest_id = $1 and completed_on = $2 limit 1",
             [id, editingDate]
@@ -761,7 +806,7 @@ async function action$1({ request }) {
     } else {
       const existing = memoryQuests.find((item) => item.id === id);
       if (!existing) return json({ error: "The quest could not be found." }, { status: 404 });
-      if (existing.type === "DAILY") {
+      if (existing.type === "DAILY" && existing.recurring !== false) {
         if ((existing.completedDates ?? []).includes(editingDate)) {
           return json({ error: "Completed quest occurrences can't be edited." }, { status: 409 });
         }
@@ -797,19 +842,34 @@ async function action$1({ request }) {
     const id = String(form.get("id") ?? "").trim();
     if (!id) return json({ error: "The quest is invalid." }, { status: 400 });
     const occurrenceDate = String(form.get("date") ?? "");
+    const deleteAll = form.get("deleteAll") === "true";
     if (db) {
       const client = await db.connect();
       try {
         await client.query("begin");
         const existing = await client.query(
-          "select id,type from lagoon_quests where id = $1 and user_id = $2 for update",
+          "select id,type,recurring from lagoon_quests where id = $1 and user_id = $2 for update",
           [id, userId]
         );
         if (!existing.rowCount) {
           await client.query("rollback");
           return json({ error: "The quest could not be found." }, { status: 404 });
         }
-        if (existing.rows[0].type === "DAILY") {
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring && deleteAll) {
+          await client.query(
+            "update lagoon_quests set archived = true, updated_at = now() where id = $1 and user_id = $2",
+            [id, userId]
+          );
+          await client.query(
+            `insert into lagoon_quest_kept_dates(quest_id, kept_on)
+             select quest_id, completed_on from lagoon_quest_completions where quest_id = $1
+             on conflict do nothing`,
+            [id]
+          );
+          await client.query("commit");
+          return json({ ok: true, archivedId: id });
+        }
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring) {
           if (!isValidDateKey(occurrenceDate)) {
             await client.query("rollback");
             return json({ error: "The quest date is invalid." }, { status: 400 });
@@ -852,7 +912,11 @@ async function action$1({ request }) {
     } else {
       const existing = memoryQuests.find((item) => item.id === id);
       if (!existing) return json({ error: "The quest could not be found." }, { status: 404 });
-      if (existing.type === "DAILY") {
+      if (existing.type === "DAILY" && existing.recurring !== false) {
+        if (deleteAll) {
+          memoryQuests = memoryQuests.map((item) => item.id === id ? { ...item, archived: true, keptDates: [...item.completedDates ?? []] } : item);
+          return json({ ok: true, archivedId: id });
+        }
         if (!isValidDateKey(occurrenceDate)) {
           return json({ error: "The quest date is invalid." }, { status: 400 });
         }
@@ -885,6 +949,7 @@ async function action$1({ request }) {
       title: String(form.get("title") ?? "").trim().slice(0, 120),
       type,
       stat: questStatByType[type] ?? "DISCIPLINE",
+      recurring: type === "DAILY" && String(form.get("recurring")) !== "false",
       xp: Math.min(1e3, Math.max(0, Number(form.get("xp")) || 0)),
       scheduledFor: String(form.get("scheduledFor") || today),
       scheduledTime,
@@ -900,9 +965,9 @@ async function action$1({ request }) {
     }
     if (db) {
       await db.query(
-        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,scheduled_for,scheduled_time)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.scheduledFor, quest.scheduledTime || null]
+        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,scheduled_for,scheduled_time)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.scheduledFor, quest.scheduledTime || null]
       );
     } else {
       memoryQuests = [...memoryQuests, quest];
@@ -912,7 +977,7 @@ async function action$1({ request }) {
   return redirect("/");
 }
 function meta$1() {
-  return [{ title: "Angelus Daily" }, { name: "description", content: "Your daily quest and progress dashboard" }];
+  return [{ title: "Day - 1" }, { name: "description", content: "Your daily quest and progress dashboard" }];
 }
 const statBase = {
   KNOWLEDGE: 0,
@@ -921,17 +986,10 @@ const statBase = {
   SOCIAL: 0,
   DISCIPLINE: 0
 };
-const statDescriptions = {
-  KNOWLEDGE: "Learning, reading, practice, and building new skills.",
-  STRENGTH: "Exercise and physical activities like walking, running, or strength training.",
-  CREATIVITY: "Making things, exploring ideas, and creative problem-solving.",
-  SOCIAL: "Communication, collaboration, and building stronger relationships.",
-  DISCIPLINE: "Daily quests and challenges completed with consistency."
-};
 function wrapDegrees(value) {
   return (value % 360 + 360) % 360;
 }
-function StatCube({ stats, level, onOpenStats }) {
+function StatCube({ stats, level, large = false, onOpen }) {
   const cubeRef = useRef(null);
   const rotation = useRef({ x: -24, y: -32 });
   const drag = useRef(null);
@@ -1006,8 +1064,8 @@ function StatCube({ stats, level, onOpenStats }) {
     const step = event.shiftKey ? 20 : 10;
     if (event.key === "ArrowLeft") rotation.current.y -= step;
     else if (event.key === "ArrowRight") rotation.current.y += step;
-    else if (event.key === "ArrowUp") rotation.current.x = wrapDegrees(rotation.current.x - step);
-    else if (event.key === "ArrowDown") rotation.current.x = wrapDegrees(rotation.current.x + step);
+    else if (event.key === "ArrowUp") rotation.current.x = wrapDegrees(rotation.current.x + step);
+    else if (event.key === "ArrowDown") rotation.current.x = wrapDegrees(rotation.current.x - step);
     else return;
     velocity.current = { x: 0, y: 0 };
     if (cubeRef.current) {
@@ -1018,17 +1076,17 @@ function StatCube({ stats, level, onOpenStats }) {
   return /* @__PURE__ */ jsx(
     "button",
     {
-      className: `cube-btn${dragging ? " dragging" : ""}`,
+      className: `cube-btn${dragging ? " dragging" : ""}${large ? " is-large" : ""}`,
       type: "button",
-      "aria-label": "Rotate the stats cube with your mouse or touch. Use the arrow keys to rotate, or press Enter to open stats.",
-      title: "Drag to rotate · Enter to view stats",
+      "aria-label": "Rotate the stats cube with your mouse or touch. Use the arrow keys to rotate, or press Enter to enlarge the cube.",
+      title: "Drag to rotate · Enter to enlarge",
       onPointerDown: startDrag,
       onPointerMove: moveDrag,
       onPointerUp: endDrag,
       onPointerCancel: endDrag,
       onKeyDown: handleKeyDown,
       onClick: () => {
-        if (!suppressClick.current) onOpenStats();
+        if (!suppressClick.current && onOpen) onOpen();
       },
       children: /* @__PURE__ */ jsxs("div", { className: "cube", ref: cubeRef, children: [
         /* @__PURE__ */ jsxs("div", { className: "face f-front", children: [
@@ -1268,10 +1326,13 @@ function Dashboard() {
   const [editingQuest, setEditingQuest] = useState(null);
   const [editFetcherKey, setEditFetcherKey] = useState(0);
   const [questToDelete, setQuestToDelete] = useState(null);
+  const [deleteAllDays, setDeleteAllDays] = useState(false);
+  const [repeatDaily, setRepeatDaily] = useState(true);
   const [xp, setXp] = useState(0);
   const [questCategory, setQuestCategory] = useState("");
   const [storageLoaded, setStorageLoaded] = useState(database);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [cubeExpanded, setCubeExpanded] = useState(false);
   const [profile, setProfile] = useState(initialProfile);
   const [createError, setCreateError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -1344,7 +1405,7 @@ function Dashboard() {
     setEditingQuest(null);
   }, [editFetcher.state, editFetcher.data]);
   useEffect(() => {
-    var _a2, _b, _c, _d;
+    var _a2, _b, _c, _d, _e;
     if (deleteFetcher.state !== "idle") {
       deleteSubmissionRef.current = true;
       return;
@@ -1355,7 +1416,16 @@ function Dashboard() {
       setDeleteError(deleteFetcher.data.error);
       return;
     }
-    if (((_b = deleteFetcher.data) == null ? void 0 : _b.deletedId) && ((_c = deleteFetcher.data) == null ? void 0 : _c.deletedOccurrenceDate)) {
+    if ((_b = deleteFetcher.data) == null ? void 0 : _b.archivedId) {
+      const archivedId = deleteFetcher.data.archivedId;
+      setQuests((items) => items.map((quest) => quest.id === archivedId ? { ...quest, archived: true } : quest));
+      setQuestToDelete(null);
+      setDeleteAllDays(false);
+      setToast({ id: Date.now(), message: "Daily quest removed from all days. Completed days are kept." });
+      setDeleteError("");
+      return;
+    }
+    if (((_c = deleteFetcher.data) == null ? void 0 : _c.deletedId) && ((_d = deleteFetcher.data) == null ? void 0 : _d.deletedOccurrenceDate)) {
       const { deletedId, deletedOccurrenceDate } = deleteFetcher.data;
       setQuests((items) => items.map((quest) => quest.id === deletedId ? {
         ...quest,
@@ -1366,7 +1436,7 @@ function Dashboard() {
       } : quest));
       setQuestToDelete(null);
       setToast({ id: Date.now(), message: "Quest deleted." });
-    } else if ((_d = deleteFetcher.data) == null ? void 0 : _d.deletedId) {
+    } else if ((_e = deleteFetcher.data) == null ? void 0 : _e.deletedId) {
       setQuests((items) => items.filter((quest) => quest.id !== deleteFetcher.data.deletedId));
       setQuestToDelete(null);
       setToast({ id: Date.now(), message: "Quest deleted." });
@@ -1405,7 +1475,7 @@ function Dashboard() {
   useEffect(() => {
     const syncViewFromHash = () => {
       const hashView = window.location.hash.replace("#", "");
-      setView(["home", "quests", "stats"].includes(hashView) ? hashView : "home");
+      setView(["home", "quests"].includes(hashView) ? hashView : "home");
     };
     syncViewFromHash();
     window.addEventListener("popstate", syncViewFromHash);
@@ -1423,6 +1493,19 @@ function Dashboard() {
       document.body.style.overflow = previousOverflow;
     };
   }, [drawer]);
+  useEffect(() => {
+    if (!cubeExpanded) return void 0;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setCubeExpanded(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [cubeExpanded]);
   const visibleQuests = useMemo(
     () => getOccurrences(quests, selectedDate, selectedDate),
     [quests, selectedDate]
@@ -1512,6 +1595,7 @@ function Dashboard() {
   function openNewQuest() {
     setEditingQuest(null);
     setCreateError("");
+    setRepeatDaily(true);
     setDrawer(true);
   }
   function openQuestEditor(quest) {
@@ -1525,12 +1609,18 @@ function Dashboard() {
   }
   function deleteQuest(quest) {
     setDeleteError("");
+    setDeleteAllDays(false);
     setQuestToDelete(quest);
   }
   function confirmDeleteQuest() {
     if (!questToDelete || deleteFetcher.state !== "idle") return;
     deleteFetcher.submit(
-      { intent: "delete", id: questToDelete.id, date: questToDelete.date },
+      {
+        intent: "delete",
+        id: questToDelete.id,
+        date: questToDelete.date,
+        deleteAll: deleteAllDays ? "true" : "false"
+      },
       { method: "post", action: "/?index" }
     );
   }
@@ -1570,30 +1660,33 @@ function Dashboard() {
     /* @__PURE__ */ jsxs("div", { className: "app-main", children: [
       /* @__PURE__ */ jsxs("header", { className: "dashboard-topbar", children: [
         /* @__PURE__ */ jsxs("div", { className: "dashboard-greeting", children: [
-          /* @__PURE__ */ jsx("span", { className: "kicker", children: "Angelus Daily" }),
-          /* @__PURE__ */ jsx("h1", { children: view === "home" ? `Hello, ${(profile == null ? void 0 : profile.name) || "Adventurer"}!` : view === "quests" ? "Quest board" : "Player stats" }),
-          /* @__PURE__ */ jsx("p", { children: view === "home" ? "Ready for today's challenges?" : view === "quests" ? "Your plans, one step at a time." : "Every completed quest builds your stats." })
+          /* @__PURE__ */ jsx("span", { className: "kicker", children: "Day - 1" }),
+          /* @__PURE__ */ jsx("h1", { children: view === "home" ? `Hello, ${(profile == null ? void 0 : profile.name) || "Adventurer"}!` : "Quest board" })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "dashboard-actions", children: [
           (view === "home" || view === "quests") && /* @__PURE__ */ jsx(DateNavigator, { date: selectedDate, today, onChange: selectDate }),
           /* @__PURE__ */ jsx("button", { className: "primary-btn", type: "button", onClick: openNewQuest, children: "+ New quest" })
         ] })
       ] }),
-      /* @__PURE__ */ jsx("nav", { className: "mobile-nav", "aria-label": "Mobile navigation", children: [
-        { id: "home", Icon: Home, label: "Home" },
-        { id: "quests", Icon: CalendarDays, label: "Quests" }
-      ].map(({ id, Icon, label }) => /* @__PURE__ */ jsx(
-        "button",
-        {
-          type: "button",
-          className: view === id ? "active" : "",
-          "aria-label": label,
-          "aria-current": view === id ? "page" : void 0,
-          onClick: () => setActiveView(id),
-          children: /* @__PURE__ */ jsx(Icon, { size: 20, strokeWidth: 2, "aria-hidden": "true" })
-        },
-        id
-      )) }),
+      /* @__PURE__ */ jsxs("nav", { className: "mobile-nav", "aria-label": "Mobile navigation", children: [
+        [
+          { id: "home", Icon: Home, label: "Home" },
+          { id: "quests", Icon: CalendarDays, label: "Quests" }
+        ].map(({ id, Icon, label }) => /* @__PURE__ */ jsx(
+          "button",
+          {
+            type: "button",
+            className: view === id ? "active" : "",
+            "aria-label": label,
+            "aria-current": view === id ? "page" : void 0,
+            onClick: () => setActiveView(id),
+            children: /* @__PURE__ */ jsx(Icon, { size: 20, strokeWidth: 2, "aria-hidden": "true" })
+          },
+          id
+        )),
+        /* @__PURE__ */ jsx("button", { type: "button", "aria-label": "Edit profile", onClick: () => setProfileOpen(true), children: /* @__PURE__ */ jsx(UserRound, { size: 20, strokeWidth: 2, "aria-hidden": "true" }) }),
+        /* @__PURE__ */ jsx(Form, { method: "post", action: "/logout", children: /* @__PURE__ */ jsx("button", { type: "submit", "aria-label": "Log out", children: /* @__PURE__ */ jsx(LogOut, { size: 20, strokeWidth: 2, "aria-hidden": "true" }) }) })
+      ] }),
       view === "home" && /* @__PURE__ */ jsxs("main", { className: "home-view dashboard-grid", children: [
         /* @__PURE__ */ jsxs("section", { className: "glass activity-panel dashboard-overview", children: [
           /* @__PURE__ */ jsxs("div", { className: "panel-head", children: [
@@ -1682,25 +1775,8 @@ function Dashboard() {
           ] })
         ] }),
         /* @__PURE__ */ jsxs("section", { className: "glass cube-hero", children: [
-          /* @__PURE__ */ jsxs("div", { className: "cube-hero-copy", children: [
-            /* @__PURE__ */ jsx("span", { className: "kicker", children: "Player stats" }),
-            /* @__PURE__ */ jsx("h2", { children: "Build your progress." }),
-            /* @__PURE__ */ jsx("p", { children: "Rotate the cube to explore your stats." })
-          ] }),
           /* @__PURE__ */ jsx("div", { className: "cube-orbit", "aria-hidden": "true" }),
-          /* @__PURE__ */ jsx("div", { className: "cube-stage", children: /* @__PURE__ */ jsx(StatCube, { stats, level, onOpenStats: () => setActiveView("stats") }) }),
-          /* @__PURE__ */ jsxs("div", { className: "cube-float-card cube-float-activity", children: [
-            /* @__PURE__ */ jsx("span", { children: "Today's quests" }),
-            /* @__PURE__ */ jsxs("b", { children: [
-              completed.length,
-              "/",
-              visibleQuests.length
-            ] }),
-            /* @__PURE__ */ jsxs("small", { children: [
-              dayXp,
-              " XP earned"
-            ] })
-          ] }),
+          /* @__PURE__ */ jsx("div", { className: "cube-stage", children: /* @__PURE__ */ jsx(StatCube, { stats, level, onOpen: () => setCubeExpanded(true) }) }),
           /* @__PURE__ */ jsxs("div", { className: "cube-hero-footer", children: [
             /* @__PURE__ */ jsxs("div", { className: "cube-level", children: [
               /* @__PURE__ */ jsx("span", { children: "PLAYER LEVEL" }),
@@ -1714,13 +1790,10 @@ function Dashboard() {
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "home-side", children: [
           /* @__PURE__ */ jsxs("section", { className: "glass wellness-panel", children: [
-            /* @__PURE__ */ jsxs("div", { className: "panel-head", children: [
-              /* @__PURE__ */ jsxs("div", { children: [
-                /* @__PURE__ */ jsx("span", { className: "kicker", children: "Your progress" }),
-                /* @__PURE__ */ jsx("h2", { children: "Player stats" })
-              ] }),
-              /* @__PURE__ */ jsx("button", { className: "text-link", type: "button", onClick: () => setActiveView("stats"), children: "View all →" })
-            ] }),
+            /* @__PURE__ */ jsx("div", { className: "panel-head", children: /* @__PURE__ */ jsxs("div", { children: [
+              /* @__PURE__ */ jsx("span", { className: "kicker", children: "Your progress" }),
+              /* @__PURE__ */ jsx("h2", { children: "Player stats" })
+            ] }) }),
             /* @__PURE__ */ jsx("div", { className: "wellness-grid", children: Object.entries(stats).map(([name, value]) => {
               const StatIcon = {
                 KNOWLEDGE: Brain,
@@ -2010,20 +2083,6 @@ function Dashboard() {
           ] }) })
         ] })
       ] }),
-      view === "stats" && /* @__PURE__ */ jsxs("main", { className: "page", children: [
-        /* @__PURE__ */ jsxs("div", { className: "page-head", children: [
-          /* @__PURE__ */ jsx("div", { className: "kicker", children: "Player profile" }),
-          /* @__PURE__ */ jsx("h2", { children: "Your stats grow with every completed quest." })
-        ] }),
-        /* @__PURE__ */ jsx("section", { className: "glass stats-page", children: Object.entries(stats).map(([name, value]) => /* @__PURE__ */ jsxs("article", { className: "stat-row", children: [
-          /* @__PURE__ */ jsxs("div", { className: "stat-title", children: [
-            /* @__PURE__ */ jsx("span", { children: name }),
-            /* @__PURE__ */ jsx("b", { children: value })
-          ] }),
-          /* @__PURE__ */ jsx("div", { className: "statbar", children: /* @__PURE__ */ jsx("span", { style: { width: `${Math.min(value, 100)}%` } }) }),
-          /* @__PURE__ */ jsx("p", { children: statDescriptions[name] })
-        ] }, name)) })
-      ] }),
       profileOpen && /* @__PURE__ */ jsx("div", { className: "drawer-backdrop", onMouseDown: () => setProfileOpen(false), children: /* @__PURE__ */ jsxs("aside", { className: "profile-popover glass", onMouseDown: (event) => event.stopPropagation(), children: [
         /* @__PURE__ */ jsxs("div", { className: "drawer-head", children: [
           /* @__PURE__ */ jsxs("div", { children: [
@@ -2075,6 +2134,25 @@ function Dashboard() {
                 /* @__PURE__ */ jsx("input", { name: "title", required: true, defaultValue: (editingQuest == null ? void 0 : editingQuest.title) ?? "" })
               ] }),
               /* @__PURE__ */ jsx(QuestCategoryDropdown, { value: questCategory, onChange: setQuestCategory }),
+              !editingQuest && questCategory === "DAILY" && /* @__PURE__ */ jsxs(Fragment, { children: [
+                /* @__PURE__ */ jsx("input", { type: "hidden", name: "recurring", value: repeatDaily ? "true" : "false" }),
+                /* @__PURE__ */ jsxs("label", { className: "option-toggle daily-repeat-option", children: [
+                  /* @__PURE__ */ jsxs("span", { className: "option-toggle-copy", children: [
+                    /* @__PURE__ */ jsx("b", { children: "Repeat every day" }),
+                    /* @__PURE__ */ jsx("small", { children: repeatDaily ? "Today and onwards — past days stay empty." : "Only on the selected date." })
+                  ] }),
+                  /* @__PURE__ */ jsx(
+                    "input",
+                    {
+                      type: "checkbox",
+                      "aria-label": "Repeat every day",
+                      checked: repeatDaily,
+                      onChange: (event) => setRepeatDaily(event.target.checked)
+                    }
+                  ),
+                  /* @__PURE__ */ jsx("span", { className: "option-toggle-switch", "aria-hidden": "true", children: /* @__PURE__ */ jsx("i", {}) })
+                ] })
+              ] }),
               (editingQuest == null ? void 0 : editingQuest.isDailyOccurrence) && /* @__PURE__ */ jsx("p", { className: "daily-occurrence-note", children: "Changes apply only to this date. Other daily occurrences stay unchanged." }),
               editingQuest && !editingQuest.isDailyOccurrence && /* @__PURE__ */ jsxs("label", { children: [
                 "Scheduled date",
@@ -2115,8 +2193,25 @@ function Dashboard() {
           "aria-describedby": "delete-quest-description",
           onMouseDown: (event) => event.stopPropagation(),
           children: [
-            /* @__PURE__ */ jsx("h2", { id: "delete-quest-title", children: questToDelete.isDailyOccurrence ? "Delete this day's quest?" : "Delete quest?" }),
-            /* @__PURE__ */ jsx("p", { id: "delete-quest-description", children: questToDelete.isDailyOccurrence ? `Remove "${questToDelete.title}" from ${formatDate(questToDelete.date)} only? Its other daily occurrences will stay.` : `Delete "${questToDelete.title}"? This action can't be undone.` }),
+            /* @__PURE__ */ jsx("h2", { id: "delete-quest-title", children: questToDelete.isDailyOccurrence ? deleteAllDays ? "Delete this daily quest from all days?" : "Delete this day's quest?" : "Delete quest?" }),
+            /* @__PURE__ */ jsx("p", { id: "delete-quest-description", children: questToDelete.isDailyOccurrence ? deleteAllDays ? `Remove "${questToDelete.title}" from every day? Days already marked complete stay in your history.` : `Remove "${questToDelete.title}" from ${formatDate(questToDelete.date)} only? Its other daily occurrences will stay.` : `Delete "${questToDelete.title}"? This action can't be undone.` }),
+            questToDelete.isDailyOccurrence && /* @__PURE__ */ jsxs("label", { className: "option-toggle delete-all-option", children: [
+              /* @__PURE__ */ jsxs("span", { className: "option-toggle-copy", children: [
+                /* @__PURE__ */ jsx("b", { children: "Delete all days" }),
+                /* @__PURE__ */ jsx("small", { children: "Days already complete are kept." })
+              ] }),
+              /* @__PURE__ */ jsx(
+                "input",
+                {
+                  type: "checkbox",
+                  "aria-label": "Delete all days",
+                  checked: deleteAllDays,
+                  disabled: deleteFetcher.state !== "idle",
+                  onChange: (event) => setDeleteAllDays(event.target.checked)
+                }
+              ),
+              /* @__PURE__ */ jsx("span", { className: "option-toggle-switch", "aria-hidden": "true", children: /* @__PURE__ */ jsx("i", {}) })
+            ] }),
             deleteError && /* @__PURE__ */ jsx("p", { className: "error", role: "alert", children: deleteError }),
             /* @__PURE__ */ jsxs("div", { className: "delete-confirm-actions", children: [
               /* @__PURE__ */ jsx(
@@ -2143,6 +2238,34 @@ function Dashboard() {
           ]
         }
       ) }),
+      cubeExpanded && /* @__PURE__ */ jsx(
+        "div",
+        {
+          className: "cube-modal-backdrop",
+          onMouseDown: (event) => {
+            if (event.target === event.currentTarget) setCubeExpanded(false);
+          },
+          children: /* @__PURE__ */ jsxs("section", { className: "cube-modal", role: "dialog", "aria-modal": "true", "aria-label": "Enlarged stats cube", children: [
+            /* @__PURE__ */ jsxs("div", { className: "cube-modal-head", children: [
+              /* @__PURE__ */ jsxs("div", { children: [
+                /* @__PURE__ */ jsx("span", { className: "kicker", children: "Player cube" }),
+                /* @__PURE__ */ jsx("h2", { children: "Your stats" })
+              ] }),
+              /* @__PURE__ */ jsx("button", { type: "button", "aria-label": "Close enlarged cube", onClick: () => setCubeExpanded(false), children: "×" })
+            ] }),
+            /* @__PURE__ */ jsx("div", { className: "cube-modal-stage", children: /* @__PURE__ */ jsx(StatCube, { stats, level, large: true }) }),
+            /* @__PURE__ */ jsxs("div", { className: "cube-modal-footer", children: [
+              /* @__PURE__ */ jsx("span", { children: "PLAYER LEVEL" }),
+              /* @__PURE__ */ jsxs("b", { children: [
+                "Lv ",
+                String(level).padStart(2, "0")
+              ] }),
+              /* @__PURE__ */ jsx("div", { className: "cube-level-track", children: /* @__PURE__ */ jsx("i", { style: { width: `${levelProgress}%` } }) })
+            ] }),
+            /* @__PURE__ */ jsx("p", { className: "cube-modal-hint", children: "Drag to rotate · Arrow keys to spin · Esc to close" })
+          ] })
+        }
+      ),
       toast && /* @__PURE__ */ jsxs("div", { className: "toast-notification", role: "status", "aria-live": "polite", children: [
         /* @__PURE__ */ jsx(Check, { size: 17, "aria-hidden": "true" }),
         /* @__PURE__ */ jsx("span", { children: toast.message }),
@@ -2174,12 +2297,12 @@ async function action({ request }) {
   return redirect("/", { headers });
 }
 function meta() {
-  return [{ title: "Login - Angelus Daily" }];
+  return [{ title: "Login - Day - 1" }];
 }
 function Login() {
   const actionData = useActionData();
   return /* @__PURE__ */ jsx("main", { className: "auth-page", children: /* @__PURE__ */ jsxs("section", { className: "auth-card", children: [
-    /* @__PURE__ */ jsx("p", { className: "auth-brand", children: "Angelus Daily" }),
+    /* @__PURE__ */ jsx("p", { className: "auth-brand", children: "Day - 1" }),
     /* @__PURE__ */ jsx("h1", { children: "Welcome back" }),
     /* @__PURE__ */ jsx("p", { children: "Sign in to continue your quests." }),
     (actionData == null ? void 0 : actionData.error) && /* @__PURE__ */ jsx("p", { className: "auth-error", children: actionData.error }),
@@ -2205,7 +2328,7 @@ const route6 = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProper
   loader,
   meta
 }, Symbol.toStringTag, { value: "Module" }));
-const serverManifest = { "entry": { "module": "/assets/entry.client-DibRZHh_.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/root-CZQv70Jk.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes/favicon[.]ico": { "id": "routes/favicon[.]ico", "parentId": "root", "path": "favicon.ico", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/favicon_._ico-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/favicon[.]svg": { "id": "routes/favicon[.]svg", "parentId": "root", "path": "favicon.svg", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/favicon_._svg-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/logout": { "id": "routes/logout", "parentId": "root", "path": "logout", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/logout-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/signup": { "id": "routes/signup", "parentId": "root", "path": "signup", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/signup-CLqYkOcb.js", "imports": ["/assets/components-mycfKXn7.js", "/assets/auth-DsRs2d_u.js"], "css": [] }, "routes/_index": { "id": "routes/_index", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/_index-C8xW-EFM.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes/login": { "id": "routes/login", "parentId": "root", "path": "login", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/login-DtJjTrhH.js", "imports": ["/assets/components-mycfKXn7.js", "/assets/auth-DsRs2d_u.js"], "css": [] } }, "url": "/assets/manifest-f0ebaa6b.js", "version": "f0ebaa6b" };
+const serverManifest = { "entry": { "module": "/assets/entry.client-DibRZHh_.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes": { "root": { "id": "root", "parentId": void 0, "path": "", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": false, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/root-C4M-9Fmx.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes/favicon[.]ico": { "id": "routes/favicon[.]ico", "parentId": "root", "path": "favicon.ico", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/favicon_._ico-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/favicon[.]svg": { "id": "routes/favicon[.]svg", "parentId": "root", "path": "favicon.svg", "index": void 0, "caseSensitive": void 0, "hasAction": false, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/favicon_._svg-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/logout": { "id": "routes/logout", "parentId": "root", "path": "logout", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/logout-l0sNRNKZ.js", "imports": [], "css": [] }, "routes/signup": { "id": "routes/signup", "parentId": "root", "path": "signup", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/signup-AD20tQXe.js", "imports": ["/assets/components-mycfKXn7.js", "/assets/auth-DsRs2d_u.js"], "css": [] }, "routes/_index": { "id": "routes/_index", "parentId": "root", "path": void 0, "index": true, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/_index-DSFIxSjI.js", "imports": ["/assets/components-mycfKXn7.js"], "css": [] }, "routes/login": { "id": "routes/login", "parentId": "root", "path": "login", "index": void 0, "caseSensitive": void 0, "hasAction": true, "hasLoader": true, "hasClientAction": false, "hasClientLoader": false, "hasErrorBoundary": false, "module": "/assets/login-BlZCSmz6.js", "imports": ["/assets/components-mycfKXn7.js", "/assets/auth-DsRs2d_u.js"], "css": [] } }, "url": "/assets/manifest-e8c9d2be.js", "version": "e8c9d2be" };
 const mode = "production";
 const assetsBuildDirectory = "build\\client";
 const basename = "/";

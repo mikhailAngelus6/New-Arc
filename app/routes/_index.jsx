@@ -49,7 +49,7 @@ function datesInRange(start, end) {
 
 function getOccurrences(quests, start, end) {
   return quests.flatMap((quest) => {
-    const isDailyOccurrence = quest.type === "DAILY";
+    const isDailyOccurrence = quest.type === "DAILY" && quest.recurring !== false;
     let dates = [];
     if (isDailyOccurrence) {
       const firstDate = quest.scheduledFor > start ? quest.scheduledFor : start;
@@ -58,7 +58,13 @@ function getOccurrences(quests, start, end) {
       dates = [quest.scheduledFor];
     }
 
-    return dates.flatMap((date) => {
+    // An archived daily quest keeps only the days it had reached before being
+    // archived. Those days stay visible even if their completion is unchecked.
+    const visibleDates = quest.archived
+      ? dates.filter((date) => (quest.keptDates ?? []).includes(date))
+      : dates;
+
+    return visibleDates.flatMap((date) => {
       const override = (quest.occurrenceOverrides ?? []).find((item) => item.date === date);
       if (override?.deleted) return [];
       return [{
@@ -81,8 +87,6 @@ const questStatByType = {
   DAILY: "DISCIPLINE",
 };
 
-const initialDate = dateKey(new Date());
-
 const legacySeedTitles = {
   "30 menit jalan kaki": "Take a 30-minute walk",
   "Quest harian kecil": "Complete a small daily quest",
@@ -102,7 +106,7 @@ export async function loader({ request }) {
     const userResult = await db.query("select name,email from lagoon_users where id = $1", [userId]);
     profile = userResult.rows[0] ?? profile;
     const result = await db.query(
-      `select id,title,type,stat,xp,scheduled_for::text as scheduled_for,
+      `select id,title,type,stat,xp,archived,recurring,scheduled_for::text as scheduled_for,
               scheduled_time::text as scheduled_time
        from lagoon_quests where user_id = $1 order by created_at asc`,
       [userId],
@@ -119,6 +123,19 @@ export async function loader({ request }) {
       const dates = completionDates.get(quest_id) ?? [];
       dates.push(completed_on);
       completionDates.set(quest_id, dates);
+    });
+    const keptResult = await db.query(
+      `select k.quest_id,k.kept_on::text as kept_on
+       from lagoon_quest_kept_dates k
+       join lagoon_quests q on q.id = k.quest_id
+       where q.user_id = $1`,
+      [userId],
+    );
+    const keptDates = new Map();
+    keptResult.rows.forEach(({ quest_id, kept_on }) => {
+      const dates = keptDates.get(quest_id) ?? [];
+      dates.push(kept_on);
+      keptDates.set(quest_id, dates);
     });
     const overrideResult = await db.query(
       `select o.quest_id,o.occurrence_date::text as occurrence_date,o.is_deleted,
@@ -151,9 +168,12 @@ export async function loader({ request }) {
         type: quest.type,
         stat: questStatByType[quest.type] ?? (quest.stat === "FOCUS" ? "KNOWLEDGE" : quest.stat),
         xp: quest.xp,
+        archived: Boolean(quest.archived),
+        recurring: quest.recurring !== false,
         scheduledFor: quest.scheduled_for,
         scheduledTime: quest.scheduled_time?.slice(0, 5) ?? "",
         completedDates: completionDates.get(quest.id) ?? [],
+        keptDates: keptDates.get(quest.id) ?? [],
         occurrenceOverrides: occurrenceOverrides.get(quest.id) ?? [],
       })),
       database: true,
@@ -270,14 +290,14 @@ export async function action({ request }) {
       try {
         await client.query("begin");
         const existing = await client.query(
-          "select id,type from lagoon_quests where id = $1 and user_id = $2 for update",
+          "select id,type,recurring from lagoon_quests where id = $1 and user_id = $2 for update",
           [id, userId],
         );
         if (!existing.rowCount) {
           await client.query("rollback");
           return json({ error: "The quest could not be found." }, { status: 404 });
         }
-        if (existing.rows[0].type === "DAILY") {
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring) {
           const completion = await client.query(
             "select 1 from lagoon_quest_completions where quest_id = $1 and completed_on = $2 limit 1",
             [id, editingDate],
@@ -335,7 +355,7 @@ export async function action({ request }) {
     } else {
       const existing = memoryQuests.find((item) => item.id === id);
       if (!existing) return json({ error: "The quest could not be found." }, { status: 404 });
-      if (existing.type === "DAILY") {
+      if (existing.type === "DAILY" && existing.recurring !== false) {
         if ((existing.completedDates ?? []).includes(editingDate)) {
           return json({ error: "Completed quest occurrences can't be edited." }, { status: 409 });
         }
@@ -375,20 +395,37 @@ export async function action({ request }) {
     const id = String(form.get("id") ?? "").trim();
     if (!id) return json({ error: "The quest is invalid." }, { status: 400 });
     const occurrenceDate = String(form.get("date") ?? "");
+    const deleteAll = form.get("deleteAll") === "true";
 
     if (db) {
       const client = await db.connect();
       try {
         await client.query("begin");
         const existing = await client.query(
-          "select id,type from lagoon_quests where id = $1 and user_id = $2 for update",
+          "select id,type,recurring from lagoon_quests where id = $1 and user_id = $2 for update",
           [id, userId],
         );
         if (!existing.rowCount) {
           await client.query("rollback");
           return json({ error: "The quest could not be found." }, { status: 404 });
         }
-        if (existing.rows[0].type === "DAILY") {
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring && deleteAll) {
+          // Soft-delete the recurring quest: no new occurrences, but completed
+          // days and their XP/stats history remain exactly as they were.
+          await client.query(
+            "update lagoon_quests set archived = true, updated_at = now() where id = $1 and user_id = $2",
+            [id, userId],
+          );
+          await client.query(
+            `insert into lagoon_quest_kept_dates(quest_id, kept_on)
+             select quest_id, completed_on from lagoon_quest_completions where quest_id = $1
+             on conflict do nothing`,
+            [id],
+          );
+          await client.query("commit");
+          return json({ ok: true, archivedId: id });
+        }
+        if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring) {
           if (!isValidDateKey(occurrenceDate)) {
             await client.query("rollback");
             return json({ error: "The quest date is invalid." }, { status: 400 });
@@ -431,7 +468,13 @@ export async function action({ request }) {
     } else {
       const existing = memoryQuests.find((item) => item.id === id);
       if (!existing) return json({ error: "The quest could not be found." }, { status: 404 });
-      if (existing.type === "DAILY") {
+      if (existing.type === "DAILY" && existing.recurring !== false) {
+        if (deleteAll) {
+          memoryQuests = memoryQuests.map((item) => item.id === id
+            ? { ...item, archived: true, keptDates: [...(item.completedDates ?? [])] }
+            : item);
+          return json({ ok: true, archivedId: id });
+        }
         if (!isValidDateKey(occurrenceDate)) {
           return json({ error: "The quest date is invalid." }, { status: 400 });
         }
@@ -468,6 +511,7 @@ export async function action({ request }) {
       title: String(form.get("title") ?? "").trim().slice(0, 120),
       type,
       stat: questStatByType[type] ?? "DISCIPLINE",
+      recurring: type === "DAILY" && String(form.get("recurring")) !== "false",
       xp: Math.min(1000, Math.max(0, Number(form.get("xp")) || 0)),
       scheduledFor: String(form.get("scheduledFor") || today),
       scheduledTime: scheduledTime,
@@ -484,9 +528,9 @@ export async function action({ request }) {
 
     if (db) {
       await db.query(
-        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,scheduled_for,scheduled_time)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.scheduledFor, quest.scheduledTime || null],
+        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,scheduled_for,scheduled_time)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.scheduledFor, quest.scheduledTime || null],
       );
     } else {
       memoryQuests = [...memoryQuests, quest];
@@ -498,7 +542,7 @@ export async function action({ request }) {
 }
 
 export function meta() {
-  return [{ title: "Angelus Daily" }, { name: "description", content: "Your daily quest and progress dashboard" }];
+  return [{ title: "Day - 1" }, { name: "description", content: "Your daily quest and progress dashboard" }];
 }
 
 const statBase = {
@@ -509,19 +553,11 @@ const statBase = {
   DISCIPLINE: 0,
 };
 
-const statDescriptions = {
-  KNOWLEDGE: "Learning, reading, practice, and building new skills.",
-  STRENGTH: "Exercise and physical activities like walking, running, or strength training.",
-  CREATIVITY: "Making things, exploring ideas, and creative problem-solving.",
-  SOCIAL: "Communication, collaboration, and building stronger relationships.",
-  DISCIPLINE: "Daily quests and challenges completed with consistency.",
-};
-
 function wrapDegrees(value) {
   return ((value % 360) + 360) % 360;
 }
 
-function StatCube({ stats, level, onOpenStats }) {
+function StatCube({ stats, level, large = false, onOpen }) {
   const cubeRef = useRef(null);
   const rotation = useRef({ x: -24, y: -32 });
   const drag = useRef(null);
@@ -574,10 +610,11 @@ function StatCube({ stats, level, onOpenStats }) {
     activeDrag.x = event.clientX;
     activeDrag.y = event.clientY;
 
-    const horizontalSign = Math.cos(rotation.current.x * Math.PI / 180) < 0 ? -1 : 1;
-    const verticalSign = Math.cos(rotation.current.y * Math.PI / 180) < 0 ? -1 : 1;
-    const turnX = -dy * 0.65 * verticalSign;
-    const turnY = dx * 0.65 * horizontalSign;
+    // Keep screen-space direction constant even when the cube is flipped.
+    // Reversing these signs based on the current rotation is what makes the
+    // controls feel inverted once the cube passes 90 degrees.
+    const turnX = -dy * 0.65;
+    const turnY = dx * 0.65;
     rotation.current.x = wrapDegrees(rotation.current.x + turnX);
     rotation.current.y += turnY;
     velocity.current = { x: turnX, y: turnY };
@@ -603,12 +640,11 @@ function StatCube({ stats, level, onOpenStats }) {
 
   function handleKeyDown(event) {
     const step = event.shiftKey ? 20 : 10;
-    const horizontalSign = Math.cos(rotation.current.x * Math.PI / 180) < 0 ? -1 : 1;
-    const verticalSign = Math.cos(rotation.current.y * Math.PI / 180) < 0 ? -1 : 1;
-    if (event.key === "ArrowLeft") rotation.current.y -= step * horizontalSign;
-    else if (event.key === "ArrowRight") rotation.current.y += step * horizontalSign;
-    else if (event.key === "ArrowUp") rotation.current.x = wrapDegrees(rotation.current.x - step * verticalSign);
-    else if (event.key === "ArrowDown") rotation.current.x = wrapDegrees(rotation.current.x + step * verticalSign);
+    // Match the pointer mapping so arrows always follow the visible direction.
+    if (event.key === "ArrowLeft") rotation.current.y -= step;
+    else if (event.key === "ArrowRight") rotation.current.y += step;
+    else if (event.key === "ArrowUp") rotation.current.x = wrapDegrees(rotation.current.x + step);
+    else if (event.key === "ArrowDown") rotation.current.x = wrapDegrees(rotation.current.x - step);
     else return;
     velocity.current = { x: 0, y: 0 };
     if (cubeRef.current) {
@@ -620,17 +656,17 @@ function StatCube({ stats, level, onOpenStats }) {
 
   return (
     <button
-      className={`cube-btn${dragging ? " dragging" : ""}`}
+      className={`cube-btn${dragging ? " dragging" : ""}${large ? " is-large" : ""}`}
       type="button"
-      aria-label="Rotate the stats cube with your mouse or touch. Use the arrow keys to rotate, or press Enter to open stats."
-      title="Drag to rotate · Enter to view stats"
+      aria-label="Rotate the stats cube with your mouse or touch. Use the arrow keys to rotate, or press Enter to enlarge the cube."
+      title="Drag to rotate · Enter to enlarge"
       onPointerDown={startDrag}
       onPointerMove={moveDrag}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onKeyDown={handleKeyDown}
       onClick={() => {
-        if (!suppressClick.current) onOpenStats();
+        if (!suppressClick.current && onOpen) onOpen();
       }}
     >
       <div className="cube" ref={cubeRef}>
@@ -837,10 +873,13 @@ export default function Dashboard() {
   const [editingQuest, setEditingQuest] = useState(null);
   const [editFetcherKey, setEditFetcherKey] = useState(0);
   const [questToDelete, setQuestToDelete] = useState(null);
+  const [deleteAllDays, setDeleteAllDays] = useState(false);
+  const [repeatDaily, setRepeatDaily] = useState(true);
   const [xp, setXp] = useState(0);
   const [questCategory, setQuestCategory] = useState("");
   const [storageLoaded, setStorageLoaded] = useState(database);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [cubeExpanded, setCubeExpanded] = useState(false);
   const [profile, setProfile] = useState(initialProfile);
   const [createError, setCreateError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -933,6 +972,17 @@ export default function Dashboard() {
       setDeleteError(deleteFetcher.data.error);
       return;
     }
+    if (deleteFetcher.data?.archivedId) {
+      const archivedId = deleteFetcher.data.archivedId;
+      setQuests((items) => items.map((quest) => quest.id === archivedId
+        ? { ...quest, archived: true }
+        : quest));
+      setQuestToDelete(null);
+      setDeleteAllDays(false);
+      setToast({ id: Date.now(), message: "Daily quest removed from all days. Completed days are kept." });
+      setDeleteError("");
+      return;
+    }
     if (deleteFetcher.data?.deletedId && deleteFetcher.data?.deletedOccurrenceDate) {
       const { deletedId, deletedOccurrenceDate } = deleteFetcher.data;
       setQuests((items) => items.map((quest) => quest.id === deletedId
@@ -990,7 +1040,7 @@ export default function Dashboard() {
   useEffect(() => {
     const syncViewFromHash = () => {
       const hashView = window.location.hash.replace("#", "");
-      setView(["home", "quests", "stats"].includes(hashView) ? hashView : "home");
+      setView(["home", "quests"].includes(hashView) ? hashView : "home");
     };
     syncViewFromHash();
     window.addEventListener("popstate", syncViewFromHash);
@@ -1007,6 +1057,20 @@ export default function Dashboard() {
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = previousOverflow; };
   }, [drawer]);
+
+  useEffect(() => {
+    if (!cubeExpanded) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setCubeExpanded(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [cubeExpanded]);
 
   const visibleQuests = useMemo(
     () => getOccurrences(quests, selectedDate, selectedDate),
@@ -1112,6 +1176,7 @@ export default function Dashboard() {
   function openNewQuest() {
     setEditingQuest(null);
     setCreateError("");
+    setRepeatDaily(true);
     setDrawer(true);
   }
 
@@ -1128,13 +1193,19 @@ export default function Dashboard() {
 
   function deleteQuest(quest) {
     setDeleteError("");
+    setDeleteAllDays(false);
     setQuestToDelete(quest);
   }
 
   function confirmDeleteQuest() {
     if (!questToDelete || deleteFetcher.state !== "idle") return;
     deleteFetcher.submit(
-      { intent: "delete", id: questToDelete.id, date: questToDelete.date },
+      {
+        intent: "delete",
+        id: questToDelete.id,
+        date: questToDelete.date,
+        deleteAll: deleteAllDays ? "true" : "false",
+      },
       { method: "post", action: "/?index" },
     );
   }
@@ -1184,9 +1255,8 @@ export default function Dashboard() {
       <div className="app-main">
         <header className="dashboard-topbar">
           <div className="dashboard-greeting">
-            <span className="kicker">Angelus Daily</span>
-            <h1>{view === "home" ? `Hello, ${profile?.name || "Adventurer"}!` : view === "quests" ? "Quest board" : "Player stats"}</h1>
-            <p>{view === "home" ? "Ready for today's challenges?" : view === "quests" ? "Your plans, one step at a time." : "Every completed quest builds your stats."}</p>
+            <span className="kicker">Day - 1</span>
+            <h1>{view === "home" ? `Hello, ${profile?.name || "Adventurer"}!` : "Quest board"}</h1>
           </div>
           <div className="dashboard-actions">
             {(view === "home" || view === "quests") && <DateNavigator date={selectedDate} today={today} onChange={selectDate} />}
@@ -1210,6 +1280,14 @@ export default function Dashboard() {
             <Icon size={20} strokeWidth={2} aria-hidden="true" />
           </button>
         ))}
+        <button type="button" aria-label="Edit profile" onClick={() => setProfileOpen(true)}>
+          <UserRound size={20} strokeWidth={2} aria-hidden="true" />
+        </button>
+        <Form method="post" action="/logout">
+          <button type="submit" aria-label="Log out">
+            <LogOut size={20} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </Form>
       </nav>
 
       {view === "home" && (
@@ -1271,10 +1349,7 @@ export default function Dashboard() {
             <section className="glass cube-hero">
               <div className="cube-orbit" aria-hidden="true" />
               <div className="cube-stage">
-                <StatCube stats={stats} level={level} onOpenStats={() => setActiveView("stats")} />
-              </div>
-              <div className="cube-float-card cube-float-activity">
-                <span>Today's quests</span><b>{completed.length}/{visibleQuests.length}</b><small>{dayXp} XP earned</small>
+                <StatCube stats={stats} level={level} onOpen={() => setCubeExpanded(true)} />
               </div>
               <div className="cube-hero-footer">
                 <div className="cube-level"><span>PLAYER LEVEL</span><b>Lv {String(level).padStart(2, "0")}</b></div>
@@ -1286,7 +1361,6 @@ export default function Dashboard() {
               <section className="glass wellness-panel">
                 <div className="panel-head">
                   <div><span className="kicker">Your progress</span><h2>Player stats</h2></div>
-                  <button className="text-link" type="button" onClick={() => setActiveView("stats")}>View all →</button>
                 </div>
                 <div className="wellness-grid">
                   {Object.entries(stats).map(([name, value]) => {
@@ -1482,21 +1556,6 @@ export default function Dashboard() {
         </main>
       )}
 
-      {view === "stats" && (
-        <main className="page">
-          <div className="page-head"><div className="kicker">Player profile</div><h2>Your stats grow with every completed quest.</h2></div>
-          <section className="glass stats-page">
-            {Object.entries(stats).map(([name, value]) => (
-              <article className="stat-row" key={name}>
-                <div className="stat-title"><span>{name}</span><b>{value}</b></div>
-                <div className="statbar"><span style={{ width: `${Math.min(value, 100)}%` }} /></div>
-                <p>{statDescriptions[name]}</p>
-              </article>
-            ))}
-          </section>
-        </main>
-      )}
-
       {profileOpen && (
         <div className="drawer-backdrop" onMouseDown={() => setProfileOpen(false)}>
           <aside className="profile-popover glass" onMouseDown={(event) => event.stopPropagation()}>
@@ -1542,6 +1601,26 @@ export default function Dashboard() {
               )}
               <label>Activity name<input name="title" required defaultValue={editingQuest?.title ?? ""} /></label>
               <QuestCategoryDropdown value={questCategory} onChange={setQuestCategory} />
+              {!editingQuest && questCategory === "DAILY" && (
+                <>
+                  <input type="hidden" name="recurring" value={repeatDaily ? "true" : "false"} />
+                  <label className="option-toggle daily-repeat-option">
+                    <span className="option-toggle-copy">
+                      <b>Repeat every day</b>
+                      <small>{repeatDaily
+                        ? "Today and onwards — past days stay empty."
+                        : "Only on the selected date."}</small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      aria-label="Repeat every day"
+                      checked={repeatDaily}
+                      onChange={(event) => setRepeatDaily(event.target.checked)}
+                    />
+                    <span className="option-toggle-switch" aria-hidden="true"><i /></span>
+                  </label>
+                </>
+              )}
               {editingQuest?.isDailyOccurrence && (
                 <p className="daily-occurrence-note">Changes apply only to this date. Other daily occurrences stay unchanged.</p>
               )}
@@ -1577,13 +1656,33 @@ export default function Dashboard() {
             onMouseDown={(event) => event.stopPropagation()}
           >
             <h2 id="delete-quest-title">
-              {questToDelete.isDailyOccurrence ? "Delete this day's quest?" : "Delete quest?"}
+              {questToDelete.isDailyOccurrence
+                ? deleteAllDays ? "Delete this daily quest from all days?" : "Delete this day's quest?"
+                : "Delete quest?"}
             </h2>
             <p id="delete-quest-description">
               {questToDelete.isDailyOccurrence
-                ? `Remove "${questToDelete.title}" from ${formatDate(questToDelete.date)} only? Its other daily occurrences will stay.`
+                ? deleteAllDays
+                  ? `Remove "${questToDelete.title}" from every day? Days already marked complete stay in your history.`
+                  : `Remove "${questToDelete.title}" from ${formatDate(questToDelete.date)} only? Its other daily occurrences will stay.`
                 : `Delete "${questToDelete.title}"? This action can't be undone.`}
             </p>
+            {questToDelete.isDailyOccurrence && (
+              <label className="option-toggle delete-all-option">
+                <span className="option-toggle-copy">
+                  <b>Delete all days</b>
+                  <small>Days already complete are kept.</small>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Delete all days"
+                  checked={deleteAllDays}
+                  disabled={deleteFetcher.state !== "idle"}
+                  onChange={(event) => setDeleteAllDays(event.target.checked)}
+                />
+                <span className="option-toggle-switch" aria-hidden="true"><i /></span>
+              </label>
+            )}
             {deleteError && <p className="error" role="alert">{deleteError}</p>}
             <div className="delete-confirm-actions">
               <button
@@ -1603,6 +1702,30 @@ export default function Dashboard() {
                 {deleteFetcher.state !== "idle" ? "Deleting..." : "Delete"}
               </button>
             </div>
+          </section>
+        </div>
+      )}
+      {cubeExpanded && (
+        <div
+          className="cube-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCubeExpanded(false);
+          }}
+        >
+          <section className="cube-modal" role="dialog" aria-modal="true" aria-label="Enlarged stats cube">
+            <div className="cube-modal-head">
+              <div><span className="kicker">Player cube</span><h2>Your stats</h2></div>
+              <button type="button" aria-label="Close enlarged cube" onClick={() => setCubeExpanded(false)}>×</button>
+            </div>
+            <div className="cube-modal-stage">
+              <StatCube stats={stats} level={level} large />
+            </div>
+            <div className="cube-modal-footer">
+              <span>PLAYER LEVEL</span>
+              <b>Lv {String(level).padStart(2, "0")}</b>
+              <div className="cube-level-track"><i style={{ width: `${levelProgress}%` }} /></div>
+            </div>
+            <p className="cube-modal-hint">Drag to rotate · Arrow keys to spin · Esc to close</p>
           </section>
         </div>
       )}
