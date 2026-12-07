@@ -41,6 +41,7 @@ export async function ensureSchema() {
       completed boolean not null default false,
       archived boolean not null default false,
       recurring boolean not null default true,
+      days_off text not null default '',
       scheduled_for date not null default current_date,
       scheduled_time time,
       created_at timestamptz not null default now(),
@@ -52,6 +53,9 @@ export async function ensureSchema() {
   );
   await db.query(
     "alter table lagoon_quests add column if not exists recurring boolean not null default true",
+  );
+  await db.query(
+    "alter table lagoon_quests add column if not exists days_off text not null default ''",
   );
   await db.query(
     "alter table lagoon_quests add column if not exists scheduled_for date not null default current_date",

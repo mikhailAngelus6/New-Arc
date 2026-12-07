@@ -30,7 +30,7 @@ export default function Login() {
   return (
     <main className="auth-page">
       <section className="auth-card">
-        <p className="auth-brand">Day - 1</p>
+        <img className="app-logo" src="/logo2-clear.png" width="214" height="67" alt="Day - 1 logo" />
         <h1>Welcome back</h1>
         <p>Sign in to continue your quests.</p>
         {actionData?.error && <p className="auth-error">{actionData.error}</p>}

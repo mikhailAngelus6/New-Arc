@@ -2,7 +2,7 @@ import { json, redirect } from "@remix-run/node";
 import { Form, useActionData, useFetcher, useLoaderData } from "@remix-run/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Brain, CalendarDays, Check, ChevronDown, Clock3, Crown, Dumbbell, Home, Lightbulb, LogOut, Pencil, Sparkles, Target, Trash2, UserRound, UsersRound } from "lucide-react";
+import { Banknote, Brain, CalendarDays, Check, ChevronDown, Clock3, Crown, Dumbbell, Heart, Home, Lightbulb, LogOut, Pencil, Sparkles, Target, Trash2, UserRound, UsersRound } from "lucide-react";
 import { ensureSchema, getDb } from "../db.server";
 import { requireUserId } from "../auth.server";
 
@@ -32,6 +32,15 @@ function weekStart(key) {
   return date.toISOString().slice(0, 10);
 }
 
+function weekdayIndex(key) {
+  return (new Date(`${key}T12:00:00Z`).getUTCDay() + 6) % 7;
+}
+
+function parseDaysOff(value) {
+  return [...new Set(String(value ?? "").split(",").map(Number))]
+    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+}
+
 function monthStart(key) {
   return `${key.slice(0, 7)}-01`;
 }
@@ -54,6 +63,8 @@ function getOccurrences(quests, start, end) {
     if (isDailyOccurrence) {
       const firstDate = quest.scheduledFor > start ? quest.scheduledFor : start;
       if (firstDate <= end) dates = datesInRange(firstDate, end);
+      const daysOff = quest.daysOff ?? [];
+      if (daysOff.length) dates = dates.filter((date) => !daysOff.includes(weekdayIndex(date)));
     } else if (quest.scheduledFor >= start && quest.scheduledFor <= end) {
       dates = [quest.scheduledFor];
     }
@@ -99,6 +110,8 @@ let memoryQuests = [];
 export async function loader({ request }) {
   const userId = await requireUserId(request);
   const today = dateKey(new Date());
+  const donationUrl = process.env.DONATION_URL || "https://ko-fi.com/";
+  const donationLocalUrl = process.env.DONATION_LOCAL_URL || "https://trakteer.id/";
   const db = getDb();
   let profile = { name: "Adventurer", email: "" };
   if (db) {
@@ -106,7 +119,7 @@ export async function loader({ request }) {
     const userResult = await db.query("select name,email from lagoon_users where id = $1", [userId]);
     profile = userResult.rows[0] ?? profile;
     const result = await db.query(
-      `select id,title,type,stat,xp,archived,recurring,scheduled_for::text as scheduled_for,
+      `select id,title,type,stat,xp,archived,recurring,days_off,scheduled_for::text as scheduled_for,
               scheduled_time::text as scheduled_time
        from lagoon_quests where user_id = $1 order by created_at asc`,
       [userId],
@@ -170,6 +183,7 @@ export async function loader({ request }) {
         xp: quest.xp,
         archived: Boolean(quest.archived),
         recurring: quest.recurring !== false,
+        daysOff: parseDaysOff(quest.days_off),
         scheduledFor: quest.scheduled_for,
         scheduledTime: quest.scheduled_time?.slice(0, 5) ?? "",
         completedDates: completionDates.get(quest.id) ?? [],
@@ -179,10 +193,12 @@ export async function loader({ request }) {
       database: true,
       profile,
       today,
+      donationUrl,
+      donationLocalUrl,
     });
   }
 
-  return json({ quests: memoryQuests, database: Boolean(db), profile, today });
+  return json({ quests: memoryQuests, database: Boolean(db), profile, today, donationUrl, donationLocalUrl });
 }
 
 export async function action({ request }) {
@@ -506,12 +522,16 @@ export async function action({ request }) {
     const type = String(form.get("type") ?? "");
     const today = dateKey(new Date());
     const scheduledTime = String(form.get("scheduledTime") ?? "").trim();
+    const daysOff = type === "DAILY" && String(form.get("recurring")) !== "false"
+      ? parseDaysOff(form.get("daysOff"))
+      : [];
     const quest = {
       id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}`,
       title: String(form.get("title") ?? "").trim().slice(0, 120),
       type,
       stat: questStatByType[type] ?? "DISCIPLINE",
       recurring: type === "DAILY" && String(form.get("recurring")) !== "false",
+      daysOff,
       xp: Math.min(1000, Math.max(0, Number(form.get("xp")) || 0)),
       scheduledFor: String(form.get("scheduledFor") || today),
       scheduledTime: scheduledTime,
@@ -528,9 +548,9 @@ export async function action({ request }) {
 
     if (db) {
       await db.query(
-        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,scheduled_for,scheduled_time)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.scheduledFor, quest.scheduledTime || null],
+        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,days_off,scheduled_for,scheduled_time)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.daysOff.join(","), quest.scheduledFor, quest.scheduledTime || null],
       );
     } else {
       memoryQuests = [...memoryQuests, quest];
@@ -863,7 +883,7 @@ function QuestCategoryDropdown({ value, onChange }) {
 }
 
 export default function Dashboard() {
-  const { quests: initialQuests, database, profile: initialProfile, today } = useLoaderData();
+  const { quests: initialQuests, database, profile: initialProfile, today, donationUrl, donationLocalUrl } = useLoaderData();
   const actionData = useActionData();
   const [quests, setQuests] = useState(initialQuests);
   const [view, setView] = useState("home");
@@ -875,11 +895,13 @@ export default function Dashboard() {
   const [questToDelete, setQuestToDelete] = useState(null);
   const [deleteAllDays, setDeleteAllDays] = useState(false);
   const [repeatDaily, setRepeatDaily] = useState(true);
+  const [daysOff, setDaysOff] = useState([]);
   const [xp, setXp] = useState(0);
   const [questCategory, setQuestCategory] = useState("");
   const [storageLoaded, setStorageLoaded] = useState(database);
   const [profileOpen, setProfileOpen] = useState(false);
   const [cubeExpanded, setCubeExpanded] = useState(false);
+  const [donateOpen, setDonateOpen] = useState(false);
   const [profile, setProfile] = useState(initialProfile);
   const [createError, setCreateError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -903,6 +925,7 @@ export default function Dashboard() {
     if (drawer) {
       setXp(editingQuest?.xp ?? 0);
       setQuestCategory(editingQuest?.type ?? "");
+      setDaysOff([]);
     }
   }, [drawer, editingQuest]);
 
@@ -1071,6 +1094,15 @@ export default function Dashboard() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [cubeExpanded]);
+
+  useEffect(() => {
+    if (!donateOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setDonateOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [donateOpen]);
 
   const visibleQuests = useMemo(
     () => getOccurrences(quests, selectedDate, selectedDate),
@@ -1241,6 +1273,16 @@ export default function Dashboard() {
           </button>
         ))}
         <div className="sidebar-bottom">
+          <button
+            className="sidebar-donate"
+            type="button"
+            aria-label="Donate"
+            aria-expanded={donateOpen}
+            title="Support Day - 1"
+            onClick={() => setDonateOpen((current) => !current)}
+          >
+            <Heart size={18} strokeWidth={2.25} aria-hidden="true" />
+          </button>
           <Form method="post" action="/logout">
             <button className="sidebar-logout" type="submit" aria-label="Log out" title="Log out">
               <LogOut size={18} strokeWidth={2.25} aria-hidden="true" />
@@ -1255,7 +1297,7 @@ export default function Dashboard() {
       <div className="app-main">
         <header className="dashboard-topbar">
           <div className="dashboard-greeting">
-            <span className="kicker">Day - 1</span>
+            <img className="app-logo-dash" src="/logo2-clear.png" width="214" height="67" alt="Day - 1 logo" />
             <h1>{view === "home" ? `Hello, ${profile?.name || "Adventurer"}!` : "Quest board"}</h1>
           </div>
           <div className="dashboard-actions">
@@ -1556,6 +1598,27 @@ export default function Dashboard() {
         </main>
       )}
 
+      {donateOpen && (
+        <>
+          <div className="donate-backdrop" onMouseDown={() => setDonateOpen(false)} />
+          <aside className="donate-popover" role="dialog" aria-label="Donation options" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="drawer-head">
+              <div><span className="kicker">Support Day - 1</span><h2>Choose a platform</h2></div>
+              <button type="button" aria-label="Close donation options" onClick={() => setDonateOpen(false)}>×</button>
+            </div>
+            <div className="donate-options">
+              <a className="donate-option" href={donationUrl} target="_blank" rel="noreferrer">
+                <span className="donate-option-icon"><Heart size={17} aria-hidden="true" /></span>
+                <span><b>Ko-fi</b><small>International · PayPal / card</small></span>
+              </a>
+              <a className="donate-option" href={donationLocalUrl} target="_blank" rel="noreferrer">
+                <span className="donate-option-icon"><Banknote size={17} aria-hidden="true" /></span>
+                <span><b>Trakteer</b><small>Indonesia · QRIS / bank</small></span>
+              </a>
+            </div>
+          </aside>
+        </>
+      )}
       {profileOpen && (
         <div className="drawer-backdrop" onMouseDown={() => setProfileOpen(false)}>
           <aside className="profile-popover glass" onMouseDown={(event) => event.stopPropagation()}>
@@ -1604,6 +1667,7 @@ export default function Dashboard() {
               {!editingQuest && questCategory === "DAILY" && (
                 <>
                   <input type="hidden" name="recurring" value={repeatDaily ? "true" : "false"} />
+                  <input type="hidden" name="daysOff" value={daysOff.join(",")} />
                   <label className="option-toggle daily-repeat-option">
                     <span className="option-toggle-copy">
                       <b>Repeat every day</b>
@@ -1619,6 +1683,33 @@ export default function Dashboard() {
                     />
                     <span className="option-toggle-switch" aria-hidden="true"><i /></span>
                   </label>
+                  {repeatDaily && (
+                    <div className="days-off">
+                      <div className="days-off-head">
+                        <b>Days off</b>
+                        <small>Selected days won't appear as quests.</small>
+                      </div>
+                      <div className="days-off-grid">
+                        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, index) => {
+                          const active = daysOff.includes(index);
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              className={active ? "selected" : ""}
+                              aria-pressed={active}
+                              aria-label={`${label} off`}
+                              onClick={() => setDaysOff((current) => active
+                                ? current.filter((day) => day !== index)
+                                : [...current, index].sort((a, b) => a - b))}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               {editingQuest?.isDailyOccurrence && (

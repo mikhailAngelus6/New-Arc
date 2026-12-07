@@ -74,6 +74,10 @@ button { cursor: pointer; }
 .page-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .page-toolbar .page-head { margin-bottom: 20px; }
 .kicker { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--teal2); }
+.app-logo-dash { display: block; width: 114px; height: auto; margin: 0 0 4px; }
+@media (max-width:700px) {
+  .app-logo-dash { width: 112px; }
+}
 .page-head h1 {
   margin: 7px 0 4px; font-family: "Fraunces", Georgia, serif;
   font-size: clamp(32px,4.4vw,46px); line-height: 1.05; color: var(--pine);
@@ -663,7 +667,7 @@ body:has(.theme-arcana) {
 .theme-arcana .dashboard-actions { display: flex; align-items: center; gap: 12px; }
 .theme-arcana .dashboard-actions .date-nav { margin: 0; }
 .theme-arcana .dashboard-actions .primary-btn { min-height: 42px; }
-.theme-arcana .primary-btn { border: 0; border-radius: 24px; color: #f9faff; background: #4b65e8; box-shadow: none; font-family: "Space Grotesk",sans-serif; font-size: 13px; font-weight: 500; }
+.theme-arcana .primary-btn { border: 0; border-radius: 24px; color: #f9faff; background: #4b65e8; box-shadow: none; font-family: "Space Grotesk",sans-serif; font-size: 13px; font-weight: 500; white-space: nowrap; }
 .theme-arcana .primary-btn:hover { background: #5b74f1; }
 .theme-arcana .date-nav { gap: 5px; padding: 4px; border: 0; border-radius: 24px; background: #303234; }
 .theme-arcana .date-nav button, .theme-arcana .date-nav input { min-height: 36px; border: 0; border-radius: 20px; color: #ededec; background: #3a3c3e; font-family: "Space Grotesk",sans-serif; font-size: 12px; }
@@ -1020,6 +1024,14 @@ body:has(.theme-arcana) {
 .theme-arcana .option-toggle:has(input:checked) .option-toggle-switch i::after { content: "✓"; }
 .theme-arcana .option-toggle:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .theme-arcana .option-toggle input:disabled { cursor: not-allowed; }
+.theme-arcana .days-off { margin-top: 10px; padding: 12px; border: 1px solid rgba(255,255,255,.07); border-radius: 12px; background: rgba(255,255,255,.025); }
+.theme-arcana .days-off-head { display: grid; gap: 3px; margin-bottom: 10px; }
+.theme-arcana .days-off-head b { color: #f0f0ef; font-family: "Space Grotesk",sans-serif; font-size: 12px; font-weight: 600; }
+.theme-arcana .days-off-head small { color: #b7b9b8; font-size: 10px; line-height: 1.4; }
+.theme-arcana .days-off-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 5px; }
+.theme-arcana .days-off-grid button { min-height: 34px; padding: 0 2px; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; color: #c4c6c5; background: #242628; font-family: "Space Grotesk",sans-serif; font-size: 9px; cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease; }
+.theme-arcana .days-off-grid button:hover { border-color: rgba(211,244,81,.4); }
+.theme-arcana .days-off-grid button.selected { border-color: #d3f451; color: #202122; background: #d3f451; font-weight: 700; }
 .theme-arcana .delete-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .theme-arcana .delete-confirm-actions button { min-width: 88px; min-height: 40px; padding: 0 14px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; color: #eee; background: #242628; font: inherit; cursor: pointer; }
 .theme-arcana .delete-confirm-actions .delete-confirm-btn { border-color: #d3f451; color: #202122; background: #d3f451; font-weight: 700; }
@@ -1109,6 +1121,21 @@ body:has(.theme-arcana) {
   }
   .theme-arcana .sidebar-logout { color: #f0f1ef; background: #242628; }
   .theme-arcana .sidebar-profile { position: relative; z-index: 2; color: #202122; background: #d3f451; }
+  .theme-arcana .sidebar-donate {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(211,244,81,.42);
+    border-radius: 50%;
+    color: #d3f451;
+    background: #242628;
+    text-decoration: none;
+    transition: background .18s ease, transform .18s ease;
+  }
+  .theme-arcana .sidebar-donate:hover { background: #34382b; transform: translateY(-2px); }
+  .theme-arcana .sidebar-donate[aria-expanded="true"] { border-color: #d3f451; background: #34382b; }
 }
 .theme-arcana .profile-popover {
   position: fixed;
@@ -1128,10 +1155,22 @@ body:has(.theme-arcana) {
 .theme-arcana .profile-popover .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .theme-arcana .profile-popover .drawer-head h2 { margin: 2px 0 0; }
 .theme-arcana .profile-popover .drawer-head button { display: grid; width: 42px; height: 42px; place-items: center; border: 0; border-radius: 12px; color: #eee; background: #242628; }
+.theme-arcana .donate-backdrop { position: fixed; inset: 0; z-index: 124; }
+.theme-arcana .donate-popover { position: fixed; z-index: 125; left: 96px; bottom: 22px; width: min(360px,calc(100vw - 120px)); padding: 20px; border: 1px solid rgba(255,255,255,.08); border-radius: 18px; background: #303234; box-shadow: 0 24px 72px rgba(0,0,0,.48); animation: modal-enter .18s ease-out both; }
+.theme-arcana .donate-popover .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.theme-arcana .donate-popover .drawer-head h2 { margin: 2px 0 0; font-size: 19px; }
+.theme-arcana .donate-popover .drawer-head button { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; padding: 0; border: 0; border-radius: 12px; color: #eee; background: #242628; font-size: 20px; cursor: pointer; }
+.theme-arcana .donate-options { display: grid; gap: 12px; }
+.theme-arcana .donate-option { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; color: #f0f0ef; background: #242628; text-decoration: none; transition: border-color .18s ease, background .18s ease; }
+.theme-arcana .donate-option:hover { border-color: rgba(211,244,81,.45); background: #2c2f30; }
+.theme-arcana .donate-option-icon { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border-radius: 10px; color: #d3f451; background: rgba(211,244,81,.08); }
+.theme-arcana .donate-option b { display: block; font-family: "Fraunces",Georgia,serif; font-size: 15px; font-weight: 600; }
+.theme-arcana .donate-option small { display: block; margin-top: 2px; color: #b7b9b8; font-size: 11px; }
 
 @media (max-width:980px) {
   .app.theme-arcana { grid-template-columns: 64px minmax(0,1fr); gap: 18px; padding-right: 22px; padding-left: 22px; }
-  .theme-arcana .dashboard-grid { grid-template-areas: "cube cube cube cube cube cube quests quests quests quests quests quests" "stats stats stats stats stats stats quests quests quests quests quests quests" "calendar calendar calendar calendar calendar calendar overview overview overview overview overview overview"; }
+  .theme-arcana .dashboard-grid { grid-template-columns: minmax(0,1fr); grid-template-areas: "cube" "quests" "stats" "calendar" "overview"; gap: 14px; }
+  .theme-arcana .home-side .quest-panel { padding: 20px; }
   .theme-arcana .overview-metrics > div { padding-right: 10px; padding-left: 10px; }
 }
 @media (max-width:700px) {
