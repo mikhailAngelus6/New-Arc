@@ -236,7 +236,7 @@ button { cursor: pointer; }
 .statbar { height: 10px; margin-top: 7px; border-radius: 999px; background: rgba(47,74,66,.10); overflow: hidden; }
 .statbar span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg,var(--teal),var(--blue)); }
 
-.drawer-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(31,52,45,.12); backdrop-filter: blur(3px); display: flex; justify-content: flex-end; }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 80; background: transparent; backdrop-filter: blur(3px); display: flex; justify-content: flex-end; }
 .drawer { width: min(420px,92vw); height: 100%; border-radius: 28px 0 0 28px; padding: 26px; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; }
 .drawer-head h2 { font-family: "Fraunces",Georgia,serif; color: var(--pine); }
@@ -898,7 +898,7 @@ body:has(.theme-arcana) {
 .theme-arcana .recap-month-nav button { display: grid; width: 18px; height: 18px; place-items: center; padding: 0; border: 0; border-radius: 0; color: inherit; background: transparent; font-size: 16px; line-height: 1; cursor: pointer; }
 .theme-arcana .recap-month-nav button:hover { color: #d3f451; }
 .theme-arcana .month-day.active { color: #f2f3f1; background: #292b2d; }
-.theme-arcana .drawer-backdrop { align-items: center; justify-content: center; padding: 24px; background: rgba(0,0,0,.68); }
+.theme-arcana .drawer-backdrop { align-items: center; justify-content: center; padding: 24px; background: transparent; }
 .theme-arcana .drawer { width: min(460px,100%); height: auto; max-height: calc(100vh - 48px); overflow-x: visible; overflow-y: auto; overscroll-behavior: contain; border-color: rgba(255,255,255,.08); border-radius: 18px; padding: 24px; background: #303234; box-shadow: 0 24px 72px rgba(0,0,0,.48); }
 .theme-arcana .dashboard-topbar { animation: section-enter .42s cubic-bezier(.2,.7,.25,1) both; }
 .theme-arcana .dashboard-grid > .cube-hero,
@@ -1138,11 +1138,12 @@ body:has(.theme-arcana) {
   .theme-arcana .sidebar-donate[aria-expanded="true"] { border-color: #d3f451; background: #34382b; }
 }
 .theme-arcana .profile-popover {
+  animation: modal-enter .18s ease-out both;
   position: fixed;
   z-index: 120;
-  right: 20px;
-  bottom: 20px;
-  width: min(360px, calc(100vw - 40px));
+  left: 96px;
+  bottom: 22px;
+  width: min(360px, calc(100vw - 120px));
   padding: 20px;
   border: 1px solid rgba(255,255,255,.08);
   border-radius: 18px;
@@ -1150,12 +1151,26 @@ body:has(.theme-arcana) {
   box-shadow: 0 24px 72px rgba(0,0,0,.48);
 }
 .theme-arcana .profile-popover form { display: grid; gap: 14px; }
-.theme-arcana .profile-popover label { display: grid; gap: 7px; color: #d0d2d0; font-size: 12px; font-weight: 700; }
+.theme-arcana .profile-popover label { display: grid; gap: 7px; color: #aeb1af; font-family: "Space Grotesk",sans-serif; font-size: 11px; font-weight: 600; }
 .theme-arcana .profile-popover input { width: 100%; height: 44px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 0 12px; color: #f0f0ef; background: #242628; }
 .theme-arcana .profile-popover .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .theme-arcana .profile-popover .drawer-head h2 { margin: 2px 0 0; }
 .theme-arcana .profile-popover .drawer-head button { display: grid; width: 42px; height: 42px; place-items: center; border: 0; border-radius: 12px; color: #eee; background: #242628; }
-.theme-arcana .donate-backdrop { position: fixed; inset: 0; z-index: 124; }
+@keyframes pop-exit {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(8px) scale(.98); }
+}
+@keyframes backdrop-exit {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.theme-arcana .profile-popover.is-closing,
+.theme-arcana .donate-popover.is-closing { animation: pop-exit .16s ease-in both; }
+.theme-arcana .drawer-backdrop.is-closing,
+.theme-arcana .donate-backdrop.is-closing,
+.theme-arcana .popover-backdrop.is-closing { animation: backdrop-exit .16s ease-in both; }
+.theme-arcana .popover-backdrop { position: fixed; inset: 0; z-index: 119; background: transparent; backdrop-filter: none; }
+.theme-arcana .donate-backdrop { position: fixed; inset: 0; z-index: 124; animation: backdrop-enter .18s ease-out both; }
 .theme-arcana .donate-popover { position: fixed; z-index: 125; left: 96px; bottom: 22px; width: min(360px,calc(100vw - 120px)); padding: 20px; border: 1px solid rgba(255,255,255,.08); border-radius: 18px; background: #303234; box-shadow: 0 24px 72px rgba(0,0,0,.48); animation: modal-enter .18s ease-out both; }
 .theme-arcana .donate-popover .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .theme-arcana .donate-popover .drawer-head h2 { margin: 2px 0 0; font-size: 19px; }
@@ -1187,7 +1202,7 @@ body:has(.theme-arcana) {
     display: grid;
     width: 100%;
     height: auto;
-    grid-template-columns: repeat(4, minmax(0,1fr));
+    grid-template-columns: repeat(5, minmax(0,1fr));
     align-items: center;
     justify-content: stretch;
     gap: 4px;
@@ -1257,9 +1272,10 @@ body:has(.theme-arcana) {
   .theme-arcana .daily-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .theme-arcana .daily-chart-wrap { padding: 14px; }
   .theme-arcana .daily-chart-row { grid-template-columns: minmax(0,1fr) minmax(56px,.7fr) 42px; gap: 9px; }
-  .theme-arcana .drawer-backdrop { align-items: flex-end; padding: 12px 12px 0; }
-  .theme-arcana .drawer { width: 100%; max-height: calc(100vh - 24px); border-radius: 20px 20px 0 0; padding: 20px; }
+  .theme-arcana .drawer-backdrop { align-items: flex-end; bottom: calc(72px + env(safe-area-inset-bottom)); padding: 12px 12px 0; }
+  .theme-arcana .drawer { width: 100%; max-height: calc(100vh - 96px - env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; padding: 20px; }
   .theme-arcana .profile-popover { right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); left: 12px; width: auto; }
+  .theme-arcana .donate-popover { right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); left: 12px; width: auto; }
   .theme-arcana .toast-notification { right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); left: 12px; width: auto; }
 }
 @media (max-width:380px) {

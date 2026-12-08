@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Banknote, Brain, CalendarDays, Check, ChevronDown, Clock3, Crown, Dumbbell, Heart, Home, Lightbulb, LogOut, Pencil, Sparkles, Target, Trash2, UserRound, UsersRound } from "lucide-react";
 import { ensureSchema, getDb } from "../db.server";
 import { requireUserId } from "../auth.server";
+import { getDonationLinks } from "../donation.config.server";
 
 function dateKey(date) {
   const year = date.getFullYear();
@@ -110,8 +111,9 @@ let memoryQuests = [];
 export async function loader({ request }) {
   const userId = await requireUserId(request);
   const today = dateKey(new Date());
-  const donationUrl = process.env.DONATION_URL || "https://ko-fi.com/";
-  const donationLocalUrl = process.env.DONATION_LOCAL_URL || "https://trakteer.id/";
+  const donationLinks = getDonationLinks();
+  const donationUrl = donationLinks.koFi;
+  const donationLocalUrl = donationLinks.trakteer;
   const db = getDb();
   let profile = { name: "Adventurer", email: "" };
   if (db) {
@@ -542,6 +544,9 @@ export async function action({ request }) {
     if (!isValidDateKey(quest.scheduledFor)) {
       return json({ error: "The quest date is invalid." }, { status: 400 });
     }
+    if (quest.scheduledFor < today) {
+      return json({ error: "You can only create quests for today or later." }, { status: 400 });
+    }
     if (quest.scheduledTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(quest.scheduledTime)) {
       return json({ error: "The quest time is invalid." }, { status: 400 });
     }
@@ -888,6 +893,7 @@ export default function Dashboard() {
   const [quests, setQuests] = useState(initialQuests);
   const [view, setView] = useState("home");
   const [selectedDate, setSelectedDate] = useState(today);
+  const [newQuestDate, setNewQuestDate] = useState(today);
   const [recapDate, setRecapDate] = useState(today);
   const [drawer, setDrawer] = useState(false);
   const [editingQuest, setEditingQuest] = useState(null);
@@ -902,6 +908,8 @@ export default function Dashboard() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [cubeExpanded, setCubeExpanded] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
+  const [donateClosing, setDonateClosing] = useState(false);
+  const [profileClosing, setProfileClosing] = useState(false);
   const [profile, setProfile] = useState(initialProfile);
   const [createError, setCreateError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -1098,7 +1106,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (!donateOpen) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape") setDonateOpen(false);
+      if (event.key === "Escape") closeDonate();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -1205,10 +1213,11 @@ export default function Dashboard() {
     setRecapDate(date);
   }
 
-  function openNewQuest() {
+  function openNewQuest(date = selectedDate) {
     setEditingQuest(null);
     setCreateError("");
     setRepeatDaily(true);
+    setNewQuestDate(date >= today ? date : today);
     setDrawer(true);
   }
 
@@ -1221,6 +1230,24 @@ export default function Dashboard() {
   function closeQuestDrawer() {
     setDrawer(false);
     setEditingQuest(null);
+  }
+
+  function closeDonate() {
+    if (donateClosing) return;
+    setDonateClosing(true);
+    setTimeout(() => {
+      setDonateOpen(false);
+      setDonateClosing(false);
+    }, 170);
+  }
+
+  function closeProfile() {
+    if (profileClosing) return;
+    setProfileClosing(true);
+    setTimeout(() => {
+      setProfileOpen(false);
+      setProfileClosing(false);
+    }, 170);
   }
 
   function deleteQuest(quest) {
@@ -1247,8 +1274,10 @@ export default function Dashboard() {
     const title = String(form.get("title") ?? "").trim().slice(0, 120);
     if (!title) return;
     const type = String(form.get("type") ?? questCategory);
-    if (!questStatByType[type]) {
+    const scheduledFor = String(form.get("scheduledFor") ?? "");
+    if (!questStatByType[type] || !isValidDateKey(scheduledFor) || scheduledFor < today) {
       event.preventDefault();
+      setCreateError("You can only create quests for today or later.");
       return;
     }
     setCreateError("");
@@ -1302,7 +1331,7 @@ export default function Dashboard() {
           </div>
           <div className="dashboard-actions">
             {(view === "home" || view === "quests") && <DateNavigator date={selectedDate} today={today} onChange={selectDate} />}
-            <button className="primary-btn" type="button" onClick={openNewQuest}>+ New quest</button>
+            <button className="primary-btn" type="button" onClick={() => openNewQuest(today)}>+ New quest</button>
           </div>
         </header>
 
@@ -1322,6 +1351,9 @@ export default function Dashboard() {
             <Icon size={20} strokeWidth={2} aria-hidden="true" />
           </button>
         ))}
+        <button type="button" aria-label="Donate" onClick={() => setDonateOpen(true)}>
+          <Heart size={20} strokeWidth={2} aria-hidden="true" />
+        </button>
         <button type="button" aria-label="Edit profile" onClick={() => setProfileOpen(true)}>
           <UserRound size={20} strokeWidth={2} aria-hidden="true" />
         </button>
@@ -1486,10 +1518,12 @@ export default function Dashboard() {
                 ) : (
                   <div className="empty-day">
                     <strong>No quests scheduled for this day.</strong>
-                    <span>Add a quest to get started.</span>
+                    <span>{selectedDate < today ? "This is a past day." : "Add a quest to get started."}</span>
                   </div>
                 )}
-                <button className="add-row" type="button" onClick={openNewQuest}>+ Add a quest</button>
+                {selectedDate >= today && (
+                  <button className="add-row" type="button" onClick={() => openNewQuest(selectedDate)}>+ Add a quest</button>
+                )}
               </section>
             </div>
         </main>
@@ -1600,11 +1634,11 @@ export default function Dashboard() {
 
       {donateOpen && (
         <>
-          <div className="donate-backdrop" onMouseDown={() => setDonateOpen(false)} />
-          <aside className="donate-popover" role="dialog" aria-label="Donation options" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="donate-backdrop" onMouseDown={() => closeDonate()} />
+          <aside className={`donate-popover${donateClosing ? " is-closing" : ""}`} role="dialog" aria-label="Donation options" onMouseDown={(event) => event.stopPropagation()}>
             <div className="drawer-head">
               <div><span className="kicker">Support Day - 1</span><h2>Choose a platform</h2></div>
-              <button type="button" aria-label="Close donation options" onClick={() => setDonateOpen(false)}>×</button>
+              <button type="button" aria-label="Close donation options" onClick={() => closeDonate()}>×</button>
             </div>
             <div className="donate-options">
               <a className="donate-option" href={donationUrl} target="_blank" rel="noreferrer">
@@ -1620,11 +1654,11 @@ export default function Dashboard() {
         </>
       )}
       {profileOpen && (
-        <div className="drawer-backdrop" onMouseDown={() => setProfileOpen(false)}>
-          <aside className="profile-popover glass" onMouseDown={(event) => event.stopPropagation()}>
+        <div className={`popover-backdrop${profileClosing ? " is-closing" : ""}`} onMouseDown={() => closeProfile()}>
+          <aside className={`profile-popover glass${profileClosing ? " is-closing" : ""}`} onMouseDown={(event) => event.stopPropagation()}>
             <div className="drawer-head">
               <div><span className="kicker">Player profile</span><h2>Edit name</h2></div>
-              <button type="button" aria-label="Close" onClick={() => setProfileOpen(false)}>×</button>
+              <button type="button" aria-label="Close" onClick={() => closeProfile()}>×</button>
             </div>
             <Form
               method="post"
@@ -1632,7 +1666,7 @@ export default function Dashboard() {
               onSubmit={(event) => {
                 const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
                 if (name) setProfile((current) => ({ ...current, name }));
-                setProfileOpen(false);
+                closeProfile();
               }}
             >
               <input type="hidden" name="intent" value="update_profile" />
@@ -1657,12 +1691,23 @@ export default function Dashboard() {
             >
               <input type="hidden" name="intent" value={editingQuest ? "update" : "create"} />
               {editingQuest && <input type="hidden" name="id" value={editingQuest.id} />}
-              {!editingQuest && <input type="hidden" name="scheduledFor" value={selectedDate} />}
               {editingQuest && <input type="hidden" name="date" value={editingQuest.date ?? selectedDate} />}
               {editingQuest?.isDailyOccurrence && (
                 <input type="hidden" name="scheduledFor" value={editingQuest.date ?? selectedDate} />
               )}
               <label>Activity name<input name="title" required defaultValue={editingQuest?.title ?? ""} /></label>
+              {!editingQuest && (
+                <label>Scheduled date
+                  <input
+                    type="date"
+                    name="scheduledFor"
+                    min={today}
+                    value={newQuestDate}
+                    required
+                    onChange={(event) => setNewQuestDate(event.target.value)}
+                  />
+                </label>
+              )}
               <QuestCategoryDropdown value={questCategory} onChange={setQuestCategory} />
               {!editingQuest && questCategory === "DAILY" && (
                 <>
