@@ -15,11 +15,22 @@ export function getDb() {
   return pool;
 }
 
+let schemaReadyPromise;
+
 export async function ensureSchema() {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = runEnsureSchema().catch((error) => {
+      schemaReadyPromise = undefined;
+      throw error;
+    });
+  }
+  return schemaReadyPromise;
+}
+
+async function runEnsureSchema() {
   const db = getDb();
   if (!db) return false;
 
-  await db.query("create extension if not exists pgcrypto");
   await db.query(`
     create table if not exists lagoon_users (
       id uuid primary key default gen_random_uuid(),
