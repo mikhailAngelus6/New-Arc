@@ -69,6 +69,12 @@ async function runEnsureSchema() {
     "alter table lagoon_quests add column if not exists days_off text not null default ''",
   );
   await db.query(
+    "alter table lagoon_quests add column if not exists secondary_stat text",
+  );
+  await db.query(
+    "alter table lagoon_users add column if not exists xp_defaults jsonb not null default '{}'::jsonb",
+  );
+  await db.query(
     "alter table lagoon_quests add column if not exists scheduled_for date not null default current_date",
   );
   await db.query(
@@ -109,6 +115,9 @@ async function runEnsureSchema() {
       primary key (quest_id, occurrence_date)
     );
   `);
+  await db.query(
+    "alter table lagoon_quest_occurrence_overrides add column if not exists secondary_stat text",
+  );
   await db.query("create index if not exists lagoon_quests_user_date_idx on lagoon_quests(user_id, scheduled_for)");
   await db.query("create index if not exists lagoon_quest_completions_date_idx on lagoon_quest_completions(completed_on)");
   await db.query(`

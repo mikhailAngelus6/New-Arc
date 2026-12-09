@@ -2,7 +2,7 @@ import { json, redirect } from "@remix-run/node";
 import { Form, useActionData, useFetcher, useLoaderData } from "@remix-run/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Banknote, Brain, CalendarDays, Check, ChevronDown, Clock3, Crown, Dumbbell, Heart, Home, Lightbulb, LogOut, Pencil, Sparkles, Target, Trash2, UserRound, UsersRound } from "lucide-react";
+import { Banknote, Brain, CalendarDays, Check, ChevronDown, Clock3, Crown, Dumbbell, Heart, Home, Lightbulb, LogOut, Minus, Pencil, Sparkles, Target, Trash2, UserRound, UsersRound } from "lucide-react";
 import { ensureSchema, getDb } from "../db.server";
 import { requireUserId } from "../auth.server";
 import { getDonationLinks } from "../donation.config.server";
@@ -38,7 +38,7 @@ function weekdayIndex(key) {
 }
 
 function parseDaysOff(value) {
-  return [...new Set(String(value ?? "").split(",").map(Number))]
+  return [...new Set(String(value ?? "").split(",").filter((part) => part !== "").map(Number))]
     .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
 }
 
@@ -90,6 +90,44 @@ function getOccurrences(quests, start, end) {
   });
 }
 
+const statOptions = ["KNOWLEDGE", "STRENGTH", "CREATIVITY", "SOCIAL", "DISCIPLINE"];
+
+const secondaryCategoryKeys = ["STUDY", "FITNESS", "CREATIVE", "SOCIAL", "CHALLENGE"];
+
+const categoryFromStat = { KNOWLEDGE: "STUDY", STRENGTH: "FITNESS", CREATIVITY: "CREATIVE", SOCIAL: "SOCIAL", DISCIPLINE: "CHALLENGE" };
+
+function secondaryStatFromCategory(value) {
+  const category = String(value ?? "");
+  return secondaryCategoryKeys.includes(category) ? questStatByType[category] : null;
+}
+
+function secondaryCategoryFromForm(form) {
+  const category = String(form.get("secondaryCategory") ?? "");
+  return secondaryCategoryKeys.includes(category) ? category : "";
+}
+
+async function dailyXpFor(db, userId, secondaryCategory) {
+  let defaults = resolveXpDefaults({});
+  if (db) {
+    const result = await db.query("select xp_defaults from lagoon_users where id = $1", [userId]);
+    defaults = resolveXpDefaults(result.rows[0]?.xp_defaults);
+  }
+  return dailyFixedXp + (secondaryCategory ? defaults[secondaryCategory] ?? 0 : 0);
+}
+
+const categoryDefaultXp = { STUDY: 150, FITNESS: 80, CREATIVE: 180, SOCIAL: 200, CHALLENGE: 70 };
+const dailyFixedXp = 50;
+
+function resolveXpDefaults(raw) {
+  const saved = raw && typeof raw === "object" ? raw : {};
+  return Object.fromEntries(
+    Object.entries(categoryDefaultXp).map(([category, fallback]) => {
+      const value = Number(saved[category]);
+      return [category, Number.isFinite(value) ? Math.min(1000, Math.max(0, Math.round(value))) : fallback];
+    }),
+  );
+}
+
 const questStatByType = {
   STUDY: "KNOWLEDGE",
   FITNESS: "STRENGTH",
@@ -115,51 +153,55 @@ export async function loader({ request }) {
   const donationUrl = donationLinks.koFi;
   const donationLocalUrl = donationLinks.trakteer;
   const db = getDb();
-  let profile = { name: "Adventurer", email: "" };
+  let profile = { name: "Adventurer", email: "", xpDefaults: resolveXpDefaults({}) };
   if (db) {
     await ensureSchema();
-    const userResult = await db.query("select name,email from lagoon_users where id = $1", [userId]);
-    profile = userResult.rows[0] ?? profile;
-    const result = await db.query(
-      `select id,title,type,stat,xp,archived,recurring,days_off,scheduled_for::text as scheduled_for,
-              scheduled_time::text as scheduled_time
-       from lagoon_quests where user_id = $1 order by created_at asc`,
-      [userId],
-    );
-    const completionResult = await db.query(
-      `select c.quest_id,c.completed_on::text as completed_on
-       from lagoon_quest_completions c
-       join lagoon_quests q on q.id = c.quest_id
-       where q.user_id = $1`,
-      [userId],
-    );
+    const [userResult, result, completionResult, keptResult, overrideResult] = await Promise.all([
+      db.query("select name,email,xp_defaults from lagoon_users where id = $1", [userId]),
+      db.query(
+        `select id,title,type,stat,xp,archived,recurring,days_off,secondary_stat,scheduled_for::text as scheduled_for,
+                scheduled_time::text as scheduled_time
+         from lagoon_quests where user_id = $1 order by created_at asc`,
+        [userId],
+      ),
+      db.query(
+        `select c.quest_id,c.completed_on::text as completed_on
+         from lagoon_quest_completions c
+         join lagoon_quests q on q.id = c.quest_id
+         where q.user_id = $1`,
+        [userId],
+      ),
+      db.query(
+        `select k.quest_id,k.kept_on::text as kept_on
+         from lagoon_quest_kept_dates k
+         join lagoon_quests q on q.id = k.quest_id
+         where q.user_id = $1`,
+        [userId],
+      ),
+      db.query(
+        `select o.quest_id,o.occurrence_date::text as occurrence_date,o.is_deleted,
+                o.title,o.type,o.stat,o.xp,o.scheduled_time::text as scheduled_time,o.secondary_stat
+         from lagoon_quest_occurrence_overrides o
+         join lagoon_quests q on q.id = o.quest_id
+         where q.user_id = $1`,
+        [userId],
+      ),
+    ]);
+    profile = userResult.rows[0]
+      ? { name: userResult.rows[0].name, email: userResult.rows[0].email, xpDefaults: resolveXpDefaults(userResult.rows[0].xp_defaults) }
+      : profile;
     const completionDates = new Map();
     completionResult.rows.forEach(({ quest_id, completed_on }) => {
       const dates = completionDates.get(quest_id) ?? [];
       dates.push(completed_on);
       completionDates.set(quest_id, dates);
     });
-    const keptResult = await db.query(
-      `select k.quest_id,k.kept_on::text as kept_on
-       from lagoon_quest_kept_dates k
-       join lagoon_quests q on q.id = k.quest_id
-       where q.user_id = $1`,
-      [userId],
-    );
     const keptDates = new Map();
     keptResult.rows.forEach(({ quest_id, kept_on }) => {
       const dates = keptDates.get(quest_id) ?? [];
       dates.push(kept_on);
       keptDates.set(quest_id, dates);
     });
-    const overrideResult = await db.query(
-      `select o.quest_id,o.occurrence_date::text as occurrence_date,o.is_deleted,
-              o.title,o.type,o.stat,o.xp,o.scheduled_time::text as scheduled_time
-       from lagoon_quest_occurrence_overrides o
-       join lagoon_quests q on q.id = o.quest_id
-       where q.user_id = $1`,
-      [userId],
-    );
     const occurrenceOverrides = new Map();
     overrideResult.rows.forEach((override) => {
       const overrides = occurrenceOverrides.get(override.quest_id) ?? [];
@@ -173,6 +215,7 @@ export async function loader({ request }) {
           xp: override.xp,
           scheduledTime: override.scheduled_time?.slice(0, 5) ?? "",
         }),
+        ...(override.secondary_stat ? { secondaryStat: override.secondary_stat === "-" ? null : override.secondary_stat } : {}),
       });
       occurrenceOverrides.set(override.quest_id, overrides);
     });
@@ -186,6 +229,7 @@ export async function loader({ request }) {
         archived: Boolean(quest.archived),
         recurring: quest.recurring !== false,
         daysOff: parseDaysOff(quest.days_off),
+        secondaryStat: quest.secondary_stat || null,
         scheduledFor: quest.scheduled_for,
         scheduledTime: quest.scheduled_time?.slice(0, 5) ?? "",
         completedDates: completionDates.get(quest.id) ?? [],
@@ -209,6 +253,16 @@ export async function action({ request }) {
   const intent = form.get("intent");
   const db = getDb();
   if (db) await ensureSchema();
+
+  if (intent === "update_xp_defaults") {
+    const defaults = resolveXpDefaults(Object.fromEntries(
+      Object.keys(categoryDefaultXp).map((category) => [category, form.get(category)]),
+    ));
+    if (db) {
+      await db.query("update lagoon_users set xp_defaults = $1::jsonb, updated_at = now() where id = $2", [JSON.stringify(defaults), userId]);
+    }
+    return json({ ok: true, xpDefaults: defaults });
+  }
 
   if (intent === "update_profile") {
     const name = String(form.get("name") ?? "").trim().slice(0, 60);
@@ -285,9 +339,10 @@ export async function action({ request }) {
       title: String(form.get("title") ?? "").trim().slice(0, 120),
       type,
       stat: questStatByType[type],
-      xp: Math.min(1000, Math.max(0, Number.isFinite(xpValue) ? xpValue : 0)),
+      xp: type === "DAILY" ? await dailyXpFor(db, userId, secondaryCategoryFromForm(form)) : Math.min(1000, Math.max(0, Number.isFinite(xpValue) ? xpValue : 0)),
       scheduledFor: String(form.get("scheduledFor") ?? ""),
       scheduledTime,
+      secondaryStat: type === "DAILY" ? secondaryStatFromCategory(form.get("secondaryCategory")) : null,
     };
 
     if (!id) return json({ error: "The quest is invalid." }, { status: 400 });
@@ -314,6 +369,30 @@ export async function action({ request }) {
         if (!existing.rowCount) {
           await client.query("rollback");
           return json({ error: "The quest could not be found." }, { status: 404 });
+        }
+        if (type === "DAILY") {
+          const base = await client.query(
+            "select secondary_stat, xp from lagoon_quests where id = $1 and user_id = $2",
+            [id, userId],
+          );
+          if ((base.rows[0]?.secondary_stat ?? null) !== quest.secondaryStat) {
+            await client.query(
+              `insert into lagoon_quest_occurrence_overrides
+                 (quest_id,occurrence_date,is_deleted,title,type,stat,xp,scheduled_time,secondary_stat)
+               select q.id, c.completed_on, false, q.title, q.type, q.stat, q.xp, q.scheduled_time, coalesce(q.secondary_stat, '-')
+               from lagoon_quest_completions c
+               join lagoon_quests q on q.id = c.quest_id
+               where q.id = $1 and q.user_id = $2
+               on conflict (quest_id, occurrence_date) do update set
+                 secondary_stat = excluded.secondary_stat,
+                 xp = coalesce(lagoon_quest_occurrence_overrides.xp, excluded.xp)`,
+              [id, userId],
+            );
+            await client.query(
+              "update lagoon_quests set secondary_stat = $2, xp = $3, updated_at = now() where id = $1 and user_id = $4",
+              [id, quest.secondaryStat, quest.xp, userId],
+            );
+          }
         }
         if (existing.rows[0].type === "DAILY" && existing.rows[0].recurring) {
           const completion = await client.query(
@@ -359,9 +438,9 @@ export async function action({ request }) {
         await client.query(
           `update lagoon_quests
            set title = $3, type = $4, stat = $5, xp = $6,
-               scheduled_for = $7, scheduled_time = $8, updated_at = now()
+               scheduled_for = $7, scheduled_time = $8, secondary_stat = $9, updated_at = now()
            where id = $1 and user_id = $2`,
-          [id, userId, quest.title, quest.type, quest.stat, quest.xp, quest.scheduledFor, scheduledTime || null],
+          [id, userId, quest.title, quest.type, quest.stat, quest.xp, quest.scheduledFor, scheduledTime || null, quest.secondaryStat],
         );
         await client.query("commit");
       } catch (error) {
@@ -527,6 +606,7 @@ export async function action({ request }) {
     const daysOff = type === "DAILY" && String(form.get("recurring")) !== "false"
       ? parseDaysOff(form.get("daysOff"))
       : [];
+    const secondaryStat = type === "DAILY" ? secondaryStatFromCategory(form.get("secondaryCategory")) : null;
     const quest = {
       id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}`,
       title: String(form.get("title") ?? "").trim().slice(0, 120),
@@ -534,7 +614,8 @@ export async function action({ request }) {
       stat: questStatByType[type] ?? "DISCIPLINE",
       recurring: type === "DAILY" && String(form.get("recurring")) !== "false",
       daysOff,
-      xp: Math.min(1000, Math.max(0, Number(form.get("xp")) || 0)),
+      secondaryStat,
+      xp: type === "DAILY" ? await dailyXpFor(db, userId, secondaryCategoryFromForm(form)) : Math.min(1000, Math.max(0, Number(form.get("xp")) || 0)),
       scheduledFor: String(form.get("scheduledFor") || today),
       scheduledTime: scheduledTime,
       completedDates: [],
@@ -553,9 +634,9 @@ export async function action({ request }) {
 
     if (db) {
       await db.query(
-        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,days_off,scheduled_for,scheduled_time)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.daysOff.join(","), quest.scheduledFor, quest.scheduledTime || null],
+        `insert into lagoon_quests(id,user_id,title,type,stat,xp,completed,recurring,days_off,scheduled_for,scheduled_time,secondary_stat)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [quest.id, userId, quest.title, quest.type, quest.stat, quest.xp, false, quest.recurring, quest.daysOff.join(","), quest.scheduledFor, quest.scheduledTime || null, quest.secondaryStat],
       );
     } else {
       memoryQuests = [...memoryQuests, quest];
@@ -708,7 +789,7 @@ function StatCube({ stats, level, large = false, onOpen }) {
 
 function QuestToggle({ quest, date }) {
   const fetcher = useFetcher();
-  const isCompleted = quest.completed;
+  const isCompleted = fetcher.formData ? fetcher.formData.get("completed") === "true" : quest.completed;
 
   return (
     <fetcher.Form method="post" action="/?index" className="quest-form">
@@ -764,14 +845,19 @@ const questCategories = [
   { value: "DAILY", label: "Daily", description: "A steady daily habit", Icon: Sparkles },
 ];
 
-function QuestCategoryDropdown({ value, onChange }) {
+const secondaryCategoryOptions = [
+  { value: "", label: "None", description: "Daily only", Icon: Minus },
+  ...questCategories.filter((category) => secondaryCategoryKeys.includes(category.value)),
+];
+
+function QuestCategoryDropdown({ value, onChange, options = questCategories, title = "Category", name = "type", placeholder = "Choose category", emptyText = "Select a quest category" }) {
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState(null);
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
   const optionRefs = useRef([]);
-  const selected = questCategories.find((category) => category.value === value) ?? null;
+  const selected = options.find((category) => category.value === value) ?? null;
   const SelectedIcon = selected?.Icon;
 
   function updateMenuPosition() {
@@ -803,7 +889,7 @@ function QuestCategoryDropdown({ value, onChange }) {
     window.addEventListener("resize", updateMenuPosition);
     window.addEventListener("scroll", updateMenuPosition, true);
     requestAnimationFrame(updateMenuPosition);
-    const selectedIndex = questCategories.findIndex((category) => category.value === value);
+    const selectedIndex = options.findIndex((category) => category.value === value);
     requestAnimationFrame(() => {
       if (selectedIndex >= 0) {
         optionRefs.current[selectedIndex]?.focus();
@@ -822,10 +908,10 @@ function QuestCategoryDropdown({ value, onChange }) {
 
   function moveOptionFocus(event, index) {
     let nextIndex = index;
-    if (event.key === "ArrowDown") nextIndex = (index + 1) % questCategories.length;
-    else if (event.key === "ArrowUp") nextIndex = (index - 1 + questCategories.length) % questCategories.length;
+    if (event.key === "ArrowDown") nextIndex = (index + 1) % options.length;
+    else if (event.key === "ArrowUp") nextIndex = (index - 1 + options.length) % options.length;
     else if (event.key === "Home") nextIndex = 0;
-    else if (event.key === "End") nextIndex = questCategories.length - 1;
+    else if (event.key === "End") nextIndex = options.length - 1;
     else return;
     event.preventDefault();
     optionRefs.current[nextIndex]?.focus();
@@ -834,13 +920,13 @@ function QuestCategoryDropdown({ value, onChange }) {
 
   return (
     <div className="category-dropdown" ref={rootRef}>
-      <span className="category-label" id="quest-category-label">Category</span>
-      <input type="hidden" name="type" value={value} />
+      <span className="category-label" id={`${name}-label`}>{title}</span>
+      <input type="hidden" name={name} value={value} />
       <button
         className={`category-trigger${open ? " is-open" : ""}`}
         type="button"
         ref={triggerRef}
-        aria-labelledby="quest-category-label quest-category-value"
+        aria-labelledby={`${name}-label ${name}-value`}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => {
@@ -855,12 +941,12 @@ function QuestCategoryDropdown({ value, onChange }) {
         }}
       >
         <span className="category-icon">{SelectedIcon ? <SelectedIcon size={18} aria-hidden="true" /> : null}</span>
-        <span className="category-current"><b id="quest-category-value">{selected?.label ?? "Choose category"}</b><small>{selected?.description ?? "Select a quest category"}</small></span>
+        <span className="category-current"><b id={`${name}-value`}>{selected?.label ?? placeholder}</b><small>{selected?.description ?? emptyText}</small></span>
         <ChevronDown className="category-chevron" size={18} aria-hidden="true" />
       </button>
       {open && menuPosition && createPortal(
-        <div className="category-menu" ref={menuRef} role="listbox" aria-labelledby="quest-category-label" style={menuPosition}>
-          {questCategories.map(({ value: categoryValue, label, description, Icon }, index) => (
+        <div className="category-menu" ref={menuRef} role="listbox" aria-labelledby={`${name}-label`} style={menuPosition}>
+          {options.map(({ value: categoryValue, label, description, Icon }, index) => (
             <button
               className={`category-option${categoryValue === value ? " is-selected" : ""}`}
               key={categoryValue}
@@ -902,6 +988,7 @@ export default function Dashboard() {
   const [deleteAllDays, setDeleteAllDays] = useState(false);
   const [repeatDaily, setRepeatDaily] = useState(true);
   const [daysOff, setDaysOff] = useState([]);
+  const [secondaryCategory, setSecondaryCategory] = useState("");
   const [xp, setXp] = useState(0);
   const [questCategory, setQuestCategory] = useState("");
   const [storageLoaded, setStorageLoaded] = useState(database);
@@ -934,8 +1021,15 @@ export default function Dashboard() {
       setXp(editingQuest?.xp ?? 0);
       setQuestCategory(editingQuest?.type ?? "");
       setDaysOff([]);
+      setSecondaryCategory(categoryFromStat[editingQuest?.secondaryStat] ?? "");
     }
   }, [drawer, editingQuest]);
+
+  useEffect(() => {
+    if (drawer && !editingQuest) {
+      setXp(questCategory === "DAILY" ? dailyFixedXp : (xpDefaults[questCategory] ?? 0));
+    }
+  }, [questCategory]);
 
   useEffect(() => {
     if (createFetcher.state !== "idle") {
@@ -1124,6 +1218,7 @@ export default function Dashboard() {
     const next = { ...statBase };
     completedHistory.forEach((quest) => {
       next[quest.stat] = (next[quest.stat] ?? 0) + 1;
+      if (quest.secondaryStat) next[quest.secondaryStat] = (next[quest.secondaryStat] ?? 0) + 1;
     });
     return next;
   }, [completedHistory]);
@@ -1186,6 +1281,10 @@ export default function Dashboard() {
   const level = Math.floor(totalXp / 10000) + 1;
   const levelProgress = (totalXp % 10000) / 100;
   const QuestForm = editingQuest ? editFetcher.Form : createFetcher.Form;
+  const xpDefaults = { ...categoryDefaultXp, ...(profile?.xpDefaults ?? {}) };
+  const isDailyCategory = questCategory === "DAILY";
+  const dailySecondaryXp = secondaryCategory ? (xpDefaults[secondaryCategory] ?? 0) : 0;
+  const displayedXp = isDailyCategory ? dailyFixedXp + dailySecondaryXp : xp;
   const questFormSubmitting = editingQuest
     ? editFetcher.state !== "idle"
     : createFetcher.state !== "idle";
@@ -1307,7 +1406,7 @@ export default function Dashboard() {
             type="button"
             aria-label="Donate"
             aria-expanded={donateOpen}
-            title="Support Day - 1"
+            title="Donate"
             onClick={() => setDonateOpen((current) => !current)}
           >
             <Heart size={18} strokeWidth={2.25} aria-hidden="true" />
@@ -1482,6 +1581,7 @@ export default function Dashboard() {
                           <div className="quest-meta">
                             <span className="type">{quest.type}</span>
                             <i>●</i><span>{quest.stat}</span>
+                            {quest.secondaryStat && <><i>+</i><span>{quest.secondaryStat}</span></>}
                             {quest.scheduledTime && <><i>●</i><span className="quest-time"><Clock3 size={11} aria-hidden="true" /> {quest.scheduledTime}</span></>}
                             <span className="xp">+{quest.xp} XP</span>
                           </div>
@@ -1517,8 +1617,8 @@ export default function Dashboard() {
                   </ul>
                 ) : (
                   <div className="empty-day">
-                    <strong>No quests scheduled for this day.</strong>
-                    <span>{selectedDate < today ? "This is a past day." : "Add a quest to get started."}</span>
+                    <strong>No quests</strong>
+                    <span>{selectedDate < today ? "Past day" : "Add one below"}</span>
                   </div>
                 )}
                 {selectedDate >= today && (
@@ -1532,7 +1632,7 @@ export default function Dashboard() {
       {view === "quests" && (
         <main className="page">
           <div className="page-toolbar">
-            <div className="page-head"><div className="kicker">Quest progress</div><h2>Weekly and monthly recap</h2><p>Review your completed quests and active days.</p></div>
+            <div className="page-head"><div className="kicker">Quest progress</div><h2>Weekly and monthly recap</h2></div>
           </div>
           <section className="glass daily-recap">
             <div className="daily-recap-head">
@@ -1562,7 +1662,7 @@ export default function Dashboard() {
                   ))}
                 </ol>
               ) : (
-                <div className="empty-day"><strong>No quests scheduled for this day.</strong><span>Add a quest to see your daily chart.</span></div>
+                <div className="empty-day"><strong>No quests</strong></div>
               )}
             </div>
           </section>
@@ -1637,17 +1737,17 @@ export default function Dashboard() {
           <div className="donate-backdrop" onMouseDown={() => closeDonate()} />
           <aside className={`donate-popover${donateClosing ? " is-closing" : ""}`} role="dialog" aria-label="Donation options" onMouseDown={(event) => event.stopPropagation()}>
             <div className="drawer-head">
-              <div><span className="kicker">Support Day - 1</span><h2>Choose a platform</h2></div>
+              <div><h2>Donate</h2></div>
               <button type="button" aria-label="Close donation options" onClick={() => closeDonate()}>×</button>
             </div>
             <div className="donate-options">
               <a className="donate-option" href={donationUrl} target="_blank" rel="noreferrer">
                 <span className="donate-option-icon"><Heart size={17} aria-hidden="true" /></span>
-                <span><b>Ko-fi</b><small>International · PayPal / card</small></span>
+                <span><b>Ko-fi</b><small>PayPal / card</small></span>
               </a>
               <a className="donate-option" href={donationLocalUrl} target="_blank" rel="noreferrer">
                 <span className="donate-option-icon"><Banknote size={17} aria-hidden="true" /></span>
-                <span><b>Trakteer</b><small>Indonesia · QRIS / bank</small></span>
+                <span><b>Trakteer</b><small>QRIS / bank</small></span>
               </a>
             </div>
           </aside>
@@ -1732,7 +1832,7 @@ export default function Dashboard() {
                     <div className="days-off">
                       <div className="days-off-head">
                         <b>Days off</b>
-                        <small>Selected days won't appear as quests.</small>
+                        <small>Skip these days.</small>
                       </div>
                       <div className="days-off-grid">
                         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, index) => {
@@ -1757,16 +1857,45 @@ export default function Dashboard() {
                   )}
                 </>
               )}
+              {questCategory === "DAILY" && (
+                <div className="second-category">
+                  <QuestCategoryDropdown
+                    value={secondaryCategory}
+                    onChange={setSecondaryCategory}
+                    options={secondaryCategoryOptions}
+                    title="Second category"
+                    name="secondaryCategory"
+                    placeholder="None"
+                    emptyText="Optional"
+                  />
+                  {secondaryCategory && (
+                    <p className="second-category-stat">
+                      + <b>{questStatByType[secondaryCategory][0] + questStatByType[secondaryCategory].slice(1).toLowerCase()}</b>
+                    </p>
+                  )}
+                </div>
+              )}
               {editingQuest?.isDailyOccurrence && (
-                <p className="daily-occurrence-note">Changes apply only to this date. Other daily occurrences stay unchanged.</p>
+                <p className="daily-occurrence-note">Title, XP, and time: this day only. Category: upcoming days.</p>
               )}
               {editingQuest && !editingQuest.isDailyOccurrence && (
                 <label>Scheduled date<input type="date" name="scheduledFor" required defaultValue={editingQuest.scheduledFor} /></label>
               )}
               <label className="time-field"><span>Time <small>Optional</small></span><input type="time" name="scheduledTime" defaultValue={editingQuest?.scheduledTime ?? ""} /></label>
-              <label>XP reward <output>{xp} XP</output>
-                <input type="range" name="xp" min="0" max="1000" step="10" value={xp} onChange={(event) => setXp(Number(event.target.value))} />
-              </label>
+              <div className="xp-field">
+                <div className="xp-field-head"><span>XP reward</span><b>{displayedXp} XP</b></div>
+                {isDailyCategory ? (
+                  secondaryCategory ? (
+                    <small className="xp-field-note">
+                      Daily {dailyFixedXp} + {questCategories.find((category) => category.value === secondaryCategory)?.label} {dailySecondaryXp}
+                    </small>
+                  ) : (
+                    <small className="xp-field-note">Fixed {dailyFixedXp} XP</small>
+                  )
+                ) : (
+                  <input type="range" name="xp" min="0" max="1000" step="10" value={xp} onChange={(event) => setXp(Number(event.target.value))} />
+                )}
+              </div>
               <button className="primary-btn save" type="submit" disabled={questFormSubmitting}>
                 {questFormSubmitting ? "Saving..." : editingQuest ? "Update quest" : "Save quest"}
               </button>
@@ -1799,15 +1928,15 @@ export default function Dashboard() {
             <p id="delete-quest-description">
               {questToDelete.isDailyOccurrence
                 ? deleteAllDays
-                  ? `Remove "${questToDelete.title}" from every day? Days already marked complete stay in your history.`
-                  : `Remove "${questToDelete.title}" from ${formatDate(questToDelete.date)} only? Its other daily occurrences will stay.`
-                : `Delete "${questToDelete.title}"? This action can't be undone.`}
+                  ? `Remove "${questToDelete.title}" from all days?`
+                  : `Remove "${questToDelete.title}" from this day?`
+                : `Delete "${questToDelete.title}"?`}
             </p>
             {questToDelete.isDailyOccurrence && (
               <label className="option-toggle delete-all-option">
                 <span className="option-toggle-copy">
                   <b>Delete all days</b>
-                  <small>Days already complete are kept.</small>
+                  <small>Completed days stay.</small>
                 </span>
                 <input
                   type="checkbox"
@@ -1861,7 +1990,7 @@ export default function Dashboard() {
               <b>Lv {String(level).padStart(2, "0")}</b>
               <div className="cube-level-track"><i style={{ width: `${levelProgress}%` }} /></div>
             </div>
-            <p className="cube-modal-hint">Drag to rotate · Arrow keys to spin · Esc to close</p>
+            <p className="cube-modal-hint">Drag to rotate · Esc to close</p>
           </section>
         </div>
       )}

@@ -38,7 +38,6 @@ export default function Signup() {
       <section className="auth-card">
         <img className="app-logo" src="/logo2-clear.png" width="214" height="67" alt="Day - 1 logo" />
         <h1>Create account</h1>
-        <p>Start tracking your daily quests.</p>
         {actionData?.error && <p className="auth-error">{actionData.error}</p>}
         <Form method="post">
           <label>Name<input name="name" autoComplete="name" required /></label>

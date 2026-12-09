@@ -20,6 +20,7 @@ create table if not exists lagoon_quests (
   archived boolean not null default false,
   recurring boolean not null default true,
   days_off text not null default '',
+  secondary_stat text,
   scheduled_for date not null default current_date,
   scheduled_time time,
   created_at timestamptz not null default now(),
